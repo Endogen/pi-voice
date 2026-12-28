@@ -1143,7 +1143,7 @@ const sessionsController = globalThis.PiVoiceSessions.create({
   notificationHandled: (...args) => window.PiVoiceAndroid?.notificationHandled?.(...args),
   clearState: () => { state = undefined; },
   resetTarget: () => {
-    pendingMessage = undefined; optimisticQuestion = undefined; lastFocus = ''; lastMessages = '';
+    optimisticQuestion = undefined; lastFocus = ''; lastMessages = '';
     activityData = undefined; activitySupported = true; expandedSteps.clear();
     cancelRecording(); cancelAutoSend(); playback.stop();
   },
@@ -1826,16 +1826,11 @@ const poll = globalThis.PiVoicePolling.create({
     if (changed) wakeInitialized = false;
     if (!wakeSyncing && next.wakeLock) showWakeStatus(next.wakeLock);
     if (!wakeInitialized && !next.empty) void syncWakeLock();
-    if (changed && userSwitch) {
-      // A session the user picked: keep its unsent draft for review.
-      pendingMessage = undefined;
-      cancelRecording();
-    } else if (changed) {
-      pendingMessage = undefined;
+    if (changed) {
       // Do not automatically send a recording into a newly selected session.
       cancelRecording();
       cancelAutoSend();
-      notice('Pi switched sessions. Review the connected session before sending.', true);
+      if (!userSwitch) notice('Pi switched sessions. Review the connected session before sending.', true);
     } else if (!wasConnected) {
       notice('Connected. Ready when you are.');
       void pollSessions();
@@ -1881,18 +1876,21 @@ async function send() {
   if ((!text && !attachments.length) || !sessionReady() || sending || listening || preparingImages || sessionStarting() || modelChanging() || sessionOptions.busy) return;
   if (attachments.length && imageSupportError()) { notice(imageSupportError(), true); return; }
   if (text.length > 16000) { notice('Message is too long (maximum 16000 characters).', true); return; }
-  // Reuse the ID on a manual retry: a lost HTTP response must not duplicate a prompt.
-  if (!pendingMessage || pendingMessage.text !== text || pendingMessage.sessionId !== state.sessionId) {
-    pendingMessage = { id: crypto.randomUUID(), text, sessionId: state.sessionId, ...(attachments.length ? { images: attachments.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) };
+  // Keep the retry ID with the unchanged draft, even if the user checks another session.
+  const key = JSON.stringify([state.handle, state.instanceId, state.sessionId, text]);
+  if (pendingMessage?.key !== key) {
+    pendingMessage = { key, id: crypto.randomUUID() };
+    // A retry can already be in history, so never wait for a second copy to appear.
+    if (!state.busy) optimisticQuestion = { text, imageCount: attachments.length, baseline: JSON.stringify(latestExchange(state.messages).question) };
   }
   sending = true;
-  if (!state.busy) optimisticQuestion = { text, imageCount: attachments.length, baseline: JSON.stringify(latestExchange(state.messages).question) };
   controls();
   try {
-    const result = await api('prompt', { method: 'POST', body: pendingMessage });
+    const body = { id: pendingMessage.id, text, sessionId: state.sessionId };
+    if (attachments.length) body.images = attachments.map(({ mimeType, data }) => ({ mimeType, data }));
+    const result = await api('prompt', { method: 'POST', body });
     $('draft').value = '';
     setAttachments([]);
-    pendingMessage = undefined;
     if (result.queued) optimisticQuestion = undefined;
     notice(result.queued ? 'Sent — queued after Pi’s current task.' : 'Sent to Pi.');
     haptic('confirm');

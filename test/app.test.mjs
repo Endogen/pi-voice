@@ -1048,6 +1048,41 @@ test('shows the submitted question immediately and keeps activity visible until 
   assert.match(h.el('latest-answer').innerHTML, /All done/);
 });
 
+test('retrying a lost acknowledgement after completion does not hide the already delivered reply', async () => {
+  const h = await setup();
+  h.el('draft').value = 'Test the change';
+  h.network.prompt = () => { throw new TypeError('Lost acknowledgement'); };
+  await vm.runInContext('send()', h.context);
+  h.state.messages = [
+    { role: 'user', id: 'q1', text: 'Test the change' },
+    { role: 'assistant', id: 'a1', text: 'All checks passed' },
+  ];
+  await vm.runInContext('poll()', h.context);
+  h.network.prompt = () => Response.json({ ok: true, queued: false });
+  await vm.runInContext('send()', h.context);
+  assert.equal(h.prompts[1].id, h.prompts[0].id);
+  assert.equal(h.el('thinking').hidden, true);
+  assert.match(h.el('latest-answer').innerHTML, /All checks passed/);
+  assert.equal(h.el('draft').value, '');
+});
+
+test('checking another worker after an uncertain send does not discard the original retry ID', async () => {
+  const h = await setup();
+  h.el('draft').value = 'Keep the retry safe';
+  h.network.prompt = () => { throw new TypeError('Lost acknowledgement'); };
+  h.network.state = (handle) => Response.json(handle === h.state.handle ? h.state :
+    { ...h.state, handle, instanceId: 'other-instance', sessionId: 'another-session' });
+  await vm.runInContext('send()', h.context);
+  await vm.runInContext('selectTarget("session-200"); poll()', h.context);
+  await vm.runInContext('selectTarget("session-100"); poll()', h.context);
+  await vm.runInContext('send()', h.context);
+  assert.equal(h.prompts[1].id, h.prompts[0].id);
+  await vm.runInContext('selectTarget("session-200"); poll()', h.context);
+  await vm.runInContext('send()', h.context);
+  assert.notEqual(h.prompts[2].id, h.prompts[0].id);
+  assert.equal(h.prompts[2].sessionId, 'another-session');
+});
+
 test('failed submission clears the optimistic activity, keeps the draft and restores the actual reply', async () => {
   const h = await setup();
   h.state.messages = [{ role: 'user', text: 'Earlier' }, { role: 'assistant', text: 'Earlier reply' }];
