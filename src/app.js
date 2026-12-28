@@ -53,7 +53,7 @@ const sessionsController = globalThis.PiVoiceSessions.create({
   clearState: () => { state = undefined; },
   resetTarget: () => {
     optimisticQuestion = undefined; lastFocus = ''; lastMessages = '';
-    activityData = undefined; activitySupported = true; expandedSteps.clear();
+    resetActivity();
     cancelRecording(); cancelAutoSend(); playback.stop();
   },
 });
@@ -220,9 +220,13 @@ function notice(text, error = false) {
 const sessionReady = () => connected && !sessionState.switchPending && Boolean(state?.handle) && !state?.empty;
 const busyHere = () => Boolean(state?.busy || state?.pending || optimisticQuestion);
 const currentHandle = () => state?.handle;
+const sessionTarget = () => ({
+  key: JSON.stringify([sessionState.selectionVersion, sessionState.targetHandle, state?.instanceId, state?.sessionId]),
+  handle: state?.handle, sessionId: state?.sessionId,
+});
 const modelPicker = globalThis.PiVoiceModelPicker.create({
   element: $, createElement: (tag) => document.createElement(tag), request: api,
-  target: () => ({ key: JSON.stringify([sessionState.selectionVersion, sessionState.targetHandle, state?.instanceId, state?.sessionId]), handle: state?.handle, sessionId: state?.sessionId }),
+  target: sessionTarget,
   state: () => state,
   blockedReason: () => !sessionReady() ? 'Connect a ready Pi session before changing models.'
     : state.modelSwitching ? 'A model change is in progress. Wait for Pi to confirm it.'
@@ -235,7 +239,7 @@ const modelPicker = globalThis.PiVoiceModelPicker.create({
 const modelChanging = () => Boolean(state?.modelSwitching || modelPicker.busy);
 const sessionOptions = globalThis.PiVoiceSessionOptions.create({
   element: $, createElement: (tag) => document.createElement(tag), request: api,
-  target: () => ({ key: JSON.stringify([sessionState.selectionVersion, sessionState.targetHandle, state?.instanceId, state?.sessionId]), handle: state?.handle, sessionId: state?.sessionId }),
+  target: sessionTarget,
   state: () => state, context: () => modelPicker.context,
   // A thinking level applies to Pi's next request, so it may change mid-task.
   thinkingBlocked: () => !sessionReady() ? 'Connect a ready Pi session first.'
@@ -360,8 +364,9 @@ const terminalSession = () => {
 function elapsed(step) {
   const seconds = Math.max(0, ((step.ended || Date.now()) - step.started) / 1000);
   if (seconds < 10) return `${seconds.toFixed(1)}s`;
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  return `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s`;
+  const rounded = Math.round(seconds);
+  if (rounded < 60) return `${rounded}s`;
+  return `${Math.floor(rounded / 60)}m ${String(rounded % 60).padStart(2, '0')}s`;
 }
 function stepElement(step) {
   const open = expandedSteps.has(step.id);
@@ -455,17 +460,23 @@ async function openTerminal() {
     bridge.openTerminal(session);
   }
 }
+function resetActivity() {
+  activityData = undefined;
+  activitySupported = true;
+  expandedSteps.clear();
+  if ($('activity-dialog').open) renderActivity();
+}
 async function pollActivity() {
-  if (activityPolling || !connected) return;
+  if (activityPolling || !sessionReady()) return;
   activityPolling = true;
-  const requested = sessionState.targetHandle;
+  const requested = sessionTarget().key;
   try {
     const next = await api('activity');
-    if (requested !== sessionState.targetHandle) return;
+    if (requested !== sessionTarget().key) return;
     activitySupported = true;
     activityData = next;
   } catch (error) {
-    if (requested !== sessionState.targetHandle) return;
+    if (requested !== sessionTarget().key) return;
     if ([404, 501].includes(error.status)) { activitySupported = false; activityData = undefined; }
   } finally {
     activityPolling = false;
@@ -759,6 +770,7 @@ const poll = globalThis.PiVoicePolling.create({
     if (!wakeSyncing && next.wakeLock) showWakeStatus(next.wakeLock);
     void syncWakeLock();
     if (changed) {
+      resetActivity();
       // Do not automatically send a recording into a newly selected session.
       cancelRecording();
       cancelAutoSend();

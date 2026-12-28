@@ -1279,6 +1279,39 @@ test('the working line names the current step and opens the live Activity sheet'
   assert.equal(h.el('activity-list').children[0].children.length, 1, 'Finished steps collapse to one line');
 });
 
+test('activity and pending responses cannot point to an old terminal after a worker restarts in place', async () => {
+  const h = await setup({ native: true });
+  const earlier = { terminal: { session: 'pi-voice-aaaaaaaa' }, steps: [
+    { id: 1, kind: 'tool', name: 'read', summary: 'old.txt', status: 'done', started: 1, ended: 2 },
+  ] };
+  h.network.activity = () => Response.json(earlier);
+  h.el('open-activity').click();
+  await flush();
+  assert.match(textOf(h.el('activity-list')), /old.txt/);
+  const delayed = deferred();
+  h.network.activity = () => delayed.promise;
+  const previous = vm.runInContext('pollActivity()', h.context);
+  h.state.instanceId = 'new-instance';
+  h.state.terminal = { session: 'pi-voice-bbbbbbbb' };
+  await vm.runInContext('poll()', h.context);
+  assert.doesNotMatch(textOf(h.el('activity-list')), /old.txt/);
+  delayed.resolve(Response.json(earlier));
+  await previous;
+  assert.doesNotMatch(textOf(h.el('activity-list')), /old.txt/);
+  h.el('open-terminal').click(); await flush();
+  assert.equal(h.nativeCalls.at(-1).session, 'pi-voice-bbbbbbbb');
+});
+
+test('activity durations carry rounded seconds into minutes', async () => {
+  const h = await setup();
+  h.network.activity = () => Response.json({ steps: [
+    { id: 1, kind: 'thinking', status: 'done', started: 1, ended: 119901 },
+  ] });
+  h.el('open-activity').click();
+  await flush();
+  assert.match(textOf(h.el('activity-list')), /2m 00s/);
+});
+
 test('Open in Termux attaches the native tmux session after a one-time warning', async () => {
   const h = await setup({ native: true });
   h.state.terminal = { session: 'pi-voice-0a1b2c3d' };
@@ -2032,6 +2065,23 @@ test('model picker uses the registry, filters generically, and preserves drafts/
   assert.match(h.el('model-status').textContent, /Using custom-local/);
 });
 
+test('a model filter remains editable if a registry refresh shrinks the list', async () => {
+  const h = await setup();
+  for (let i = 0; i < 6; i++) h.models.push({ provider: 'test', id: 'temporary-' + i });
+  await openModels(h);
+  const filter = h.el('model-filter');
+  filter.value = 'temporary';
+  filter.listeners.input();
+  assert.equal(modelRows(h).length, 6);
+  h.models.length = 2;
+  h.el('model-refresh').click();
+  await flush();
+  assert.equal(filter.hidden, false);
+  filter.value = '';
+  filter.listeners.input();
+  assert.equal(modelRows(h).length, 2);
+});
+
 test('a same-provider model switch needs no confirmation; costly ones always ask', async () => {
   const h = await setup();
   h.models.push({ provider: 'test', id: 'test-large', name: 'Cloud large', input: ['text', 'image'], contextWindow: 200000, reasoning: true });
@@ -2257,6 +2307,20 @@ test('thinking levels come from Pi, apply to this session only and may change wh
   assert.equal(h.el('model-chip-level').hidden, true);
   h.state.thinkingLevels = ['off', 'low']; h.state.modelSwitching = true; await vm.runInContext('poll()', h.context);
   assert.equal(levels().every((button) => button.disabled), true, 'Never races a model change');
+});
+
+test('a thinking update cannot report success in a replacement conversation during refresh', async () => {
+  const h = await setup();
+  await openModels(h);
+  h.network.thinking = () => {
+    h.state.sessionId = 'replacement';
+    return Response.json({ ok: true, thinkingLevel: 'high' });
+  };
+  h.el('thinking-levels').children.at(-1).click();
+  await flush();
+  await vm.runInContext('poll()', h.context);
+  assert.equal(h.el('model-chip-level').textContent, 'Med');
+  assert.doesNotMatch(h.el('thinking-status').textContent, /High for this session/);
 });
 
 test('compaction is confirmed, pauses sending, reports its outcome and refreshes context use', async () => {

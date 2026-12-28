@@ -89,6 +89,7 @@
         const result = await request('thinking', { method: 'POST', handle: capture.handle, body: { sessionId: capture.sessionId, level } });
         if (target().key !== capture.key) return;
         await refresh();
+        if (target().key !== capture.key) return;
         // Pi may clamp a level to what the model supports; show what it chose.
         const chosen = result?.thinkingLevel || state()?.thinkingLevel;
         thinkingMessage = chosen === level ? `Thinking level set to ${levelNames[level]} for this session.` : `Pi chose ${levelNames[chosen] || chosen} for this model.`;

@@ -75,7 +75,7 @@
         items.push(empty);
       }
       $('model-list').replaceChildren(...items);
-      $('model-filter').hidden = models.length < 8;
+      $('model-filter').hidden = models.length < 8 && !query;
     }
     function render() {
       const ready = state()?.modelSwitchingSupported === true;
