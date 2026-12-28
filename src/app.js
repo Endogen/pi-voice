@@ -50,7 +50,12 @@ const sessionsController = globalThis.PiVoiceSessions.create({
   currentHandle: () => currentHandle(), sessionStarting: () => sessionStarting(), modelChanging: () => modelChanging() || sessionOptions.busy,
   folder: (path) => folder(path), replyArrived,
   notificationHandled: (...args) => window.PiVoiceAndroid?.notificationHandled?.(...args),
-  clearState: () => { state = undefined; },
+  clearState: () => {
+    state = undefined;
+    setText('session', 'No active conversation');
+    setText('directory', '');
+    setText('model', '');
+  },
   resetTarget: () => {
     optimisticQuestion = undefined; lastFocus = ''; lastMessages = '';
     resetActivity();
@@ -260,13 +265,13 @@ function header() {
   dot.classList.toggle('working', working);
   dot.classList.toggle('offline', !connected);
   setText('session-title', state?.title || (state?.sessionName && state.sessionName !== 'Pi session' ? state.sessionName : 'Pi Voice'));
-  if (connected) setText('connection', [state?.empty ? 'Connected · No active conversation' : sessionOptions.compacting() ? 'Compacting' : working ? 'Working' : 'Ready', folder(state?.cwd)].filter(Boolean).join(' · '));
+  if (connected) setText('connection', [!state?.handle ? 'Connected · No active conversation' : sessionOptions.compacting() ? 'Compacting' : working ? 'Working' : 'Ready', folder(state?.cwd)].filter(Boolean).join(' · '));
   const others = sessionState.sessions.filter((item) => item.handle !== currentHandle());
   const fresh = others.some((item) => sessionState.unread.has(item.handle));
   $('sessions-badge').hidden = !others.length;
   setText('sessions-badge', String(sessionState.sessions.length));
   $('sessions-badge').classList.toggle('unread', fresh);
-  $('open-sessions').setAttribute('aria-label', `Switch session (${sessionState.sessions.length || 1} running${fresh ? ', new reply' : ''})`);
+  $('open-sessions').setAttribute('aria-label', `Switch session (${sessionState.sessions.length} running${fresh ? ', new reply' : ''})`);
 }
 // The Pi Voice app (0.1.4+) can restart Pi from the page, resuming the session.
 const canReconnect = () => typeof window.PiVoiceAndroid?.reconnect === 'function';
@@ -649,10 +654,10 @@ function displayAnswer(message, active = false) {
   return [message.text, failure].filter(Boolean).join('\n\n');
 }
 function emptyAnswer(busy, question) {
-  if (state?.empty) {
-    if (state.error) return state.error;
-    if (state.status === 'starting') return 'Starting Pi…';
-    if (state.status === 'closing') return 'Closing the conversation…';
+  if (state?.empty || (!state && connected)) {
+    if (state?.error) return state.error;
+    if (state?.status === 'starting') return 'Starting Pi…';
+    if (state?.status === 'closing') return 'Closing the conversation…';
     return 'Start a new session or restore one from Sessions.';
   }
   if (busy) return 'Working on your request… Tap the line above to watch live.';
@@ -793,6 +798,17 @@ const poll = globalThis.PiVoicePolling.create({
       notice('That session is unavailable. Choose another session or Restore.', true);
       return true;
     }
+    // A missing notification target is not a host outage. Keep the requested
+    // identity pending, but let the user create a session even if none remain.
+    if (sessionState.notificationTarget?.started && [410, 502].includes(error.status)) {
+      connected = true;
+      offline = false;
+      reconnectOnFailure = false;
+      sessionState.switchPending = false;
+      $('connection').classList.toggle('disconnected', false);
+      if (!sessionState.spawnRequest) notice('The notified conversation is unavailable. Open Sessions to restore it or start a new one.', true);
+      return;
+    }
     connected = false;
     offline = true;
     setText('connection', 'Disconnected');
@@ -800,9 +816,7 @@ const poll = globalThis.PiVoicePolling.create({
     if (error.status !== 401) wakeSynced = undefined;
     if (sessionState.notificationTarget) {
       reconnectOnFailure = false;
-      notice(error.status === 401 ? error.message : error.status === 410 || error.status === 502
-        ? 'The notified conversation is unavailable. Open Sessions to restore it or choose another session.'
-        : error.status ? 'Could not open the notified conversation. Try again or open Sessions.' : error.message || 'Could not reach the notified conversation. Try again or open Sessions.', true);
+      notice(error.status === 401 ? error.message : error.status ? 'Could not open the notified conversation. Try again or open Sessions.' : error.message || 'Could not reach the notified conversation. Try again or open Sessions.', true);
     } else if (error.status === 401) notice(error.message, true);
     else if (reconnectOnFailure && canReconnect()) { reconnectOnFailure = false; reconnect(); }
     else notice(canReconnect() ? 'Pi isn’t running. Tap Reconnect to start it and resume your conversation.'

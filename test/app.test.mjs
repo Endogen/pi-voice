@@ -1717,6 +1717,36 @@ for (const status of [410, 502]) test(`an unavailable notification (${status}) n
   assert.equal(notificationCalls(h).at(-1).opened, false);
 });
 
+test('a notification for the last closed worker leaves New usable without targeting that worker', async () => {
+  const h = await setup({ native: true });
+  h.sessions.length = 0;
+  h.el('draft').value = 'review this later';
+  h.network.state = (handle) => handle === 'session-new' ?
+    Response.json({ ...h.state, handle, sessionId: 'new-conversation' }) :
+    Response.json({ error: 'Closed' }, { status: 410 });
+  h.context.window.__piVoiceOpenSession('session-gone', 'closed-conversation');
+  await flush();
+  await vm.runInContext('pollSessions()', h.context);
+  assert.equal(h.el('new-session').disabled, false);
+  assert.match(h.el('latest-answer').textContent, /Start a new session/);
+  assert.match(h.el('open-sessions').attributes['aria-label'], /0 running/);
+  assert.equal(h.el('send').disabled, true);
+  assert.equal(h.el('draft').readOnly, false);
+  assert.equal(notificationCalls(h).length, 0);
+  h.network.spawn = ({ id }) => {
+    h.sessions.push({ handle: 'session-new', operationId: id, status: 'ready' });
+    return Response.json({ ok: true }, { status: 202 });
+  };
+  await vm.runInContext('startNewSession()', h.context);
+  await flush();
+  const launch = h.requests.find((r) => r.path === '/api/session/spawn');
+  assert.equal(launch.handle, undefined);
+  assert.equal(notificationCalls(h).at(-1).opened, false);
+  assert.equal(h.el('draft').value, 'review this later');
+  assert.equal(h.el('send').disabled, false);
+  assert.deepEqual(h.prompts, []);
+});
+
 test('a stopped notification target can still be discovered and explicitly restored', async () => {
   const h = await setup({ native: true });
   h.network.state = (handle) => handle === 'session-300' ? Response.json({ error: 'Stopped' }, { status: 410 }) : Response.json(h.state);

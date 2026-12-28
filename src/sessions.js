@@ -27,7 +27,7 @@
       notice('Starting a new session…');
       controls();
       try {
-        await api('session/spawn', { method: 'POST', body: { id: request.id } });
+        await api('session/spawn', { method: 'POST', body: { id: request.id }, handle: currentHandle() || null });
         await pollSessions();
       } catch (error) {
         if (sessionState.spawnRequest === request && error.status) {
