@@ -99,12 +99,15 @@ test('a close that timed out while the host was down requires an explicit retry'
   let requests = 0;
   h.client.request = async () => { requests++; };
   await h.manager.close(handle, entry);
-  h.advance(20000);
+  h.advance(14999);
+  await h.manager.reconcile();
+  assert.equal(requests, 2, 'The same worker can receive a retry before the deadline');
+  h.advance(1);
   await h.restart();
   assert.equal((await h.manager.snapshot()).sessions[0].status, 'close-error');
-  assert.equal(requests, 1, 'An expired intent must not shut down a live task');
+  assert.equal(requests, 2, 'An expired intent must not shut down a live task');
   await h.manager.close(handle, entry);
-  assert.equal(requests, 2);
+  assert.equal(requests, 3);
 });
 
 test('close intent survives endpoint disappearance and host restart; timeout never pretends exit', async (t) => {

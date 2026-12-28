@@ -1304,12 +1304,13 @@ test('activity and pending responses cannot point to an old terminal after a wor
 
 test('activity durations carry rounded seconds into minutes', async () => {
   const h = await setup();
-  h.network.activity = () => Response.json({ steps: [
-    { id: 1, kind: 'thinking', status: 'done', started: 1, ended: 119901 },
-  ] });
+  const steps = [-500, 1400, 10000, 59500, 119900].map((duration, id) =>
+    ({ id, kind: 'thinking', status: 'done', started: 5000, ended: 5000 + duration }));
+  h.network.activity = () => Response.json({ steps });
   h.el('open-activity').click();
   await flush();
-  assert.match(textOf(h.el('activity-list')), /2m 00s/);
+  const durations = h.el('activity-list').children.map((step) => textOf(step).split('Thinking ')[1]);
+  assert.deepEqual(durations, ['0.0s', '1.4s', '10s', '1m 00s', '2m 00s']);
 });
 
 test('Open in Termux attaches the native tmux session after a one-time warning', async () => {
@@ -1879,6 +1880,9 @@ test('the first host state and later transitions replace empty conversation inst
   const empty = { empty: true, sessionId: '', messages: [], status: 'starting' };
   const h = await setup({ initialState: () => Response.json(empty) });
   assert.match(h.el('latest-answer').textContent, /Starting Pi/);
+  empty.status = 'closing';
+  await vm.runInContext('poll()', h.context);
+  assert.match(h.el('latest-answer').textContent, /Closing the conversation/);
   empty.status = 'empty';
   await vm.runInContext('poll()', h.context);
   assert.match(h.el('latest-answer').textContent, /Start a new session/);
