@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Auto-send cancels before New, Restore or closing the current session. A lost acknowledgement followed by a manual retry keeps the original message ID for the same draft and worker, even after checking another session. Completed replies stay visible.
+- The host remembers the first session across an interrupted launch, stops retrying expired Close requests, and clears stale startup errors. New remains available after opening a notification for the last closed worker. Failed session-list requests no longer leave the composer locked past the launch deadline.
+- Background reply alerts follow completed replies, including short tasks between polls. Failed tasks, startup and reconnection no longer trigger success sounds with updated workers.
+- Stay-awake settings wait for Android preference restoration and follow the selected worker. Activity, terminal targets and thinking-level feedback refresh when the conversation changes. Android Back dismisses a confirmation before its parent sheet.
+- Fixed the hidden search filter after a model list shrinks, minute rounding in Activity, and a port conflict when RPC tests run alongside interactive workers.
+
+Restart the host and Pi workers after their tasks finish, then reopen the app. These fixes work with the existing 3.x APK.
+
 ## 3.1.0 — Pi Voice app 3.1.0 (versionCode 9)
 
 Released 2026-10-25. Update the APK and checkout together, then restart the host and affected Pi workers after their tasks finish. The APK uses the same signing identity as 3.0.0 and updates in place; do not uninstall Pi Voice or Termux.
