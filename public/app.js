@@ -1746,13 +1746,14 @@ function displayAnswer(message, active = false) {
     : message.stopReason === 'aborted' ? 'This task was stopped before it finished. Review Activity before continuing.' : '';
   return [message.text, failure].filter(Boolean).join('\n\n');
 }
+function emptyHostMessage({ status, error } = {}) {
+  if (error) return error;
+  if (status === 'starting') return 'Starting Pi…';
+  if (status === 'closing') return 'Closing the conversation…';
+  return 'Start a new session or restore one from Sessions.';
+}
 function emptyAnswer(busy, question) {
-  if (state?.empty || (!state && connected)) {
-    if (state?.error) return state.error;
-    if (state?.status === 'starting') return 'Starting Pi…';
-    if (state?.status === 'closing') return 'Closing the conversation…';
-    return 'Start a new session or restore one from Sessions.';
-  }
+  if (state?.empty || (!state && connected)) return emptyHostMessage(state);
   if (busy) return 'Working on your request… Tap the line above to watch live.';
   return question ? 'No reply yet. Ask Pi to continue, or send your next question.' : 'Tap the microphone or type a question below.';
 }
@@ -1795,17 +1796,18 @@ async function syncWakeLock() {
   wakeSynced = target;
   wakeSyncing = true;
   $('awake').disabled = true;
+  let status;
   try {
     const result = await api('awake', { method: 'POST', body: { enabled: $('awake').checked } });
-    if (target === wakeTarget()) showWakeStatus(result.wakeLock);
+    status = result.wakeLock;
   } catch (error) {
-    if (target !== wakeTarget()) return;
-    $('wake-status').textContent = [404, 501].includes(error.status) ? 'Restart Pi once to enable automatic stay-awake controls.' : `Stay-awake request failed: ${error.message}`;
+    status = { error: [404, 501].includes(error.status) ? 'Restart Pi once to enable automatic stay-awake controls.' : `Stay-awake request failed: ${error.message}` };
   } finally {
     wakeSyncing = false;
     $('awake').disabled = false;
-    if (target !== wakeTarget()) void syncWakeLock();
   }
+  if (target === wakeTarget()) showWakeStatus(status);
+  else void syncWakeLock();
 }
 function renderMessages(messages) {
   const key = JSON.stringify(messages);
