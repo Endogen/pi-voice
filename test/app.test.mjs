@@ -738,6 +738,16 @@ test('New session timeout never clears an unconfirmed draft', async () => {
   assert.equal(h.el('new-session').disabled, false);
 });
 
+test('a session launch times out even when the session list keeps failing', async () => {
+  const h = await setup();
+  h.network.sessions = () => { throw new Error('Host unavailable'); };
+  await vm.runInContext('startNewSession()', h.context);
+  await vm.runInContext('sessionState.spawnRequest.deadline = 0; pollSessions()', h.context);
+  assert.equal(h.el('new-session').disabled, false);
+  assert.match(h.el('notice').textContent, /did not start in time/);
+  assert.equal(h.requests.filter((r) => r.path === '/api/session/spawn').length, 1);
+});
+
 test('a stopped Pi offers Reconnect, and returning to the app reconnects once by itself', async () => {
   const h = await setup({ native: true });
   assert.equal(h.el('reconnect').hidden, true, 'Nothing to reconnect while Pi answers');
@@ -1814,6 +1824,32 @@ test('auto-send never sends images, a changed draft or into another conversation
   await vm.runInContext('poll()', moved.context); await autoSendDue(moved);
   assert.deepEqual(moved.prompts, []);
   assert.match(moved.el('notice').textContent, /Pi switched sessions|Auto-send cancelled/);
+});
+
+test('New and Restore keep a pending transcript out of the old session during launch', async () => {
+  for (const action of ['startNewSession()', 'sessionsController.restoreSession({ handle: "restore-1234" })']) {
+    const h = await setup({ autoSend: true });
+    speak(h, 'keep this for review');
+    await vm.runInContext(action, h.context);
+    assert.equal(h.el('send').disabled, true);
+    await autoSendDue(h);
+    assert.deepEqual(h.prompts, [], action);
+    assert.equal(h.el('draft').value, 'keep this for review');
+    assert.equal(h.el('auto-send-edit').hidden, true);
+  }
+});
+
+test('a session confirmation cannot hide the countdown while the transcript sends', async () => {
+  const h = await setup({ autoSend: true });
+  h.el('confirm-dialog').onShowModal = undefined;
+  speak(h, 'do not send');
+  h.el('new-session').click();
+  await autoSendDue(h);
+  assert.deepEqual(h.prompts, []);
+  h.el('confirm-cancel').click();
+  await flush();
+  assert.equal(h.el('draft').value, 'do not send');
+  assert.equal(h.el('send').disabled, false);
 });
 
 test('auto-send waits for a compaction or model change instead of dropping the message', async () => {

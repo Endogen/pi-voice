@@ -45,7 +45,7 @@ const dialogs = globalThis.PiVoiceDialogs.create({ element: $, createElement: (t
 const ask = (options) => dialogs.ask(options);
 const sessionsController = globalThis.PiVoiceSessions.create({
   element: $, api, app: () => ({ connected, sending, listening, preparingImages }),
-  controls, poll: () => poll(), notice, haptic, confirm: ask,
+  controls, poll: () => poll(), notice, haptic, confirm: ask, cancelAutoSend,
   currentHandle: () => currentHandle(), sessionStarting: () => sessionStarting(), modelChanging: () => modelChanging() || sessionOptions.busy,
   folder: (path) => folder(path), replyArrived,
   notificationHandled: (...args) => window.PiVoiceAndroid?.notificationHandled?.(...args),

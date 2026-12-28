@@ -2,20 +2,26 @@
 (() => {
   'use strict';
   function create({ element: $, api, app, controls, poll, notice, haptic, confirm, currentHandle,
-    sessionStarting, modelChanging, folder, replyArrived, resetTarget, clearState, notificationHandled }) {
+    sessionStarting, modelChanging, folder, replyArrived, resetTarget, clearState, notificationHandled, cancelAutoSend }) {
     const sessionState = { targetHandle: undefined, selectionVersion: 0, sessions: [], sessionsSupported: true,
       notificationTarget: undefined, spawnRequest: undefined, switchPending: false, stopped: [], unread: new Set() };
     let selectionWrite = Promise.resolve();
     let sessionsPolling = false;
     const sessionBusy = new Map();
+    function canStart() {
+      const { connected, sending, listening, preparingImages } = app();
+      return connected && !sessionStarting() && !modelChanging() && !sessionState.spawnRequest
+        && !sessionState.switchPending && !sending && !listening && !preparingImages;
+    }
     async function startNewSession() {
-      if (!app().connected || sessionStarting() || modelChanging() || sessionState.spawnRequest || sessionState.switchPending || app().sending || app().listening || app().preparingImages) return;
+      if (!canStart()) return;
       if (!sessionState.sessionsSupported) { notice('Restart Pi once to run sessions in parallel. Your conversation and draft are kept.', true); return; }
+      cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       // Always keep the current Pi: replacing an idle runtime made its conversation
       // disappear from Sessions, even though it was still saved on disk.
       const proceed = await confirm({ title: 'Start a new session?', message: 'It runs alongside this one, which keeps running; switch back any time from Sessions. Your unsent draft and images stay in the composer.', confirm: 'Start session' });
       // The answer can take a while: check again that nothing else started.
-      if (!proceed || !app().connected || sessionStarting() || modelChanging() || sessionState.spawnRequest || sessionState.switchPending || app().sending || app().listening || app().preparingImages) return;
+      if (!proceed || !canStart()) return;
       const request = { id: crypto.randomUUID(), deadline: Date.now() + 45000 };
       sessionState.spawnRequest = request;
       notice('Starting a new session…');
@@ -100,6 +106,7 @@
     }
     async function restoreSession(item) {
       if ((!app().connected && !sessionState.notificationTarget) || sessionState.spawnRequest || app().sending || app().listening) return;
+      cancelAutoSend();
       finishNotification(false);
       const request = { id: crypto.randomUUID(), deadline: Date.now() + 45000, restored: true };
       sessionState.spawnRequest = request;
@@ -171,6 +178,7 @@
       return row;
     }
     async function closeSession(item) {
+      if (item.handle === currentHandle()) cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       const working = item.busy || item.pending ? 'Pi is still working there; its task will stop. ' : '';
       if (!await confirm({ title: `Close “${item.title || 'this session'}”?`, message: `${working}The conversation stays saved in Pi.`, confirm: 'Close session', danger: true })) return;
       try {
@@ -248,10 +256,13 @@
         // A list is only a snapshot, never authority to change the displayed Pi.
         // The explicit state request handles a worker that really became unavailable.
         sessionState.stopped = Array.isArray(result.stopped) ? result.stopped : [];
-        checkSpawn();
       } catch (error) {
-        if ([404, 501].includes(error.status)) sessionState.sessionsSupported = false;
+        if ([404, 501].includes(error.status)) {
+          sessionState.sessionsSupported = false;
+          sessionState.spawnRequest = undefined;
+        }
       } finally {
+        checkSpawn();
         sessionsPolling = false;
         if ($('sessions-dialog').open) renderSessions();
         controls();
