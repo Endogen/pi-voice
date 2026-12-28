@@ -90,6 +90,20 @@ test('a notification switches to its exact conversation using the native callbac
   expect(app.requests.filter((r) => r.path === '/api/prompt')).toHaveLength(0);
 });
 
+test('Android Back cancels the top confirmation and leaves the underlying sheet open', async ({ page, app }) => {
+  await page.locator('#open-model').click();
+  await page.locator('#compact').click();
+  await expect(page.locator('#confirm-dialog')).toBeVisible();
+  // The Android 3.x shell closes the first open dialog in document order.
+  const back = () => page.evaluate(() => document.querySelector('dialog[open]').close());
+  await back();
+  await expect(page.locator('#model-dialog')).toBeVisible();
+  await expect(page.locator('#confirm-dialog')).toBeHidden();
+  await back();
+  await expect(page.locator('#model-dialog')).toBeHidden();
+  expect(app.requests.filter((r) => r.path === '/api/compact')).toHaveLength(0);
+});
+
 test('thinking level and compaction use page-drawn controls, and declining a question changes nothing', async ({ page, app }) => {
   await page.locator('#open-model').click();
   await expect(page.locator('#context-usage')).toHaveText('8K of 128K tokens used · 6%');

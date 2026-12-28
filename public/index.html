@@ -66,6 +66,13 @@
     </section>
   </main>
 
+  <!-- Android 3.x Back closes the first open dialog. Confirmations sit above every sheet. -->
+  <dialog id="confirm-dialog" class="alert" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h2 id="confirm-title"></h2>
+    <div id="confirm-message" class="alert-message"></div>
+    <div class="alert-actions"><button id="confirm-cancel" class="alert-button">Cancel</button><button id="confirm-accept" class="alert-button primary">Continue</button></div>
+  </dialog>
+
   <dialog id="sessions-dialog" class="sheet" aria-labelledby="sessions-title">
     <div class="sheet-header"><h2 id="sessions-title">Sessions</h2><button id="close-sessions" class="icon-button" aria-label="Close sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
     <div class="sheet-body">
@@ -165,12 +172,6 @@
       <section class="settings-section" aria-label="Versions"><h3>About</h3><dl class="about"><div><dt>Pi Voice</dt><dd id="voice-version">—</dd></div><div><dt>Pi</dt><dd id="pi-version">—</dd></div></dl><p id="version-hint" class="hint" hidden></p></section>
       <section class="settings-section"><h3>Termux</h3><p class="hint">Pi runs in Termux in the background; this app starts it and resumes your conversation if it stopped. To see Pi’s terminal, open Activity and tap Open in Termux. In Pi, <code>/voice stop</code> disconnects the app and <code>/voice</code> reconnects it. Phone-only connection; no public server.</p></section>
     </div>
-  </dialog>
-
-  <dialog id="confirm-dialog" class="alert" aria-labelledby="confirm-title" aria-describedby="confirm-message">
-    <h2 id="confirm-title"></h2>
-    <div id="confirm-message" class="alert-message"></div>
-    <div class="alert-actions"><button id="confirm-cancel" class="alert-button">Cancel</button><button id="confirm-accept" class="alert-button primary">Continue</button></div>
   </dialog>
 </body>
 </html>
