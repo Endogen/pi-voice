@@ -7,7 +7,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ComponentName;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -573,14 +572,16 @@ public final class MainActivity extends Activity {
     }
 
     private void emitPlayback(String id, String kind, String detail) {
-        if (!trustedPage()) return;
-        String script = "window.__piVoiceNativePlayback && window.__piVoiceNativePlayback(" + JSONObject.quote(id) + "," + JSONObject.quote(kind) + "," + JSONObject.quote(detail == null ? "" : detail) + ")";
-        web.evaluateJavascript(script, null);
+        emitNativeEvent("window.__piVoiceNativePlayback", id, kind, detail);
     }
 
     private void emitSpeech(String id, String kind, String text) {
+        emitNativeEvent("window.__piVoiceNativeSpeech", id, kind, text);
+    }
+
+    private void emitNativeEvent(String callback, String id, String kind, String text) {
         if (!trustedPage()) return;
-        String script = "window.__piVoiceNativeSpeech && window.__piVoiceNativeSpeech(" + JSONObject.quote(id) + "," + JSONObject.quote(kind) + "," + JSONObject.quote(text == null ? "" : text) + ")";
+        String script = callback + " && " + callback + "(" + JSONObject.quote(id) + "," + JSONObject.quote(kind) + "," + JSONObject.quote(text == null ? "" : text) + ")";
         web.evaluateJavascript(script, null);
     }
 
