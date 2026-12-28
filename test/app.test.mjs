@@ -24,13 +24,14 @@ class Element {
   click() { this.clicked = (this.clicked || 0) + 1; return this.listeners.click?.(); }
   scrollIntoView() { throw new Error('Conversation updates must not force-scroll.'); }
 }
-async function setup({ auto = false, autoSend = false, engines, speech = true, awake = true, confirmed = true, native = false, playback = false, nativePlayback = true, nativeTerminal = true, nativeReconnect = true, nativeAlerts = true, alertStatus = 'on', initialState } = {}) {
+async function setup({ auto = false, autoSend = false, engines, speech = true, awake = true, confirmed = true, native = false, nativePreferences = false, playback = false, nativePlayback = true, nativeTerminal = true, nativeReconnect = true, nativeAlerts = true, alertStatus = 'on', initialState } = {}) {
   const elements = new Map();
   const prompts = [];
   const instances = [];
   const nativeCalls = [];
   const feedback = [];
   const nativeBridge = native ? {
+    ...(nativePreferences ? { setUiPreference() {} } : {}),
     startSpeech: (id, lang) => nativeCalls.push({ method: 'start', id, lang }),
     stopSpeech: (id) => nativeCalls.push({ method: 'stop', id }),
     abortSpeech: (id) => nativeCalls.push({ method: 'abort', id }),
@@ -1139,6 +1140,35 @@ test('stored stay-awake opt-out is respected when opening the app', async () => 
   const h = await setup({ awake: false });
   assert.equal(h.requests.find((r) => r.path === '/api/awake').body.enabled, false);
   assert.equal(h.el('awake').checked, false);
+});
+
+test('a fast connection waits for the native wake preference before writing the worker setting', async () => {
+  const h = await setup({ native: true, nativePreferences: true });
+  const changes = () => h.requests.filter((r) => r.path === '/api/awake').map((r) => r.body.enabled);
+  assert.deepEqual(changes(), []);
+  h.context.window.__piVoiceRestorePreferences({ awake: 'false' });
+  await flush();
+  await vm.runInContext('poll()', h.context);
+  assert.deepEqual(changes(), [false]);
+  assert.match(h.el('wake-status').textContent, /Stay awake is off/);
+});
+
+test('notification navigation syncs the new worker even if the old wake request finishes late', async () => {
+  const h = await setup({ native: true });
+  const next = notificationSession(h);
+  const old = deferred();
+  let calls = 0;
+  h.network.awake = () => ++calls === 1 ? old.promise : Response.json({ wakeLock: { active: false } });
+  h.el('awake').checked = false;
+  h.el('awake').listeners.change();
+  h.context.window.__piVoiceOpenSession(next.handle, next.sessionId);
+  await flush();
+  old.resolve(Response.json({ wakeLock: { active: true } }));
+  await flush();
+  await flush();
+  const changes = h.requests.filter((r) => r.path === '/api/awake').map((r) => [r.handle, r.body.enabled]);
+  assert.deepEqual(changes, [['session-100', true], ['session-100', false], [next.handle, false]]);
+  assert.match(h.el('wake-status').textContent, /Stay awake is off/);
 });
 
 test('native speech uses Android rather than Web Speech, supports partial/final results and ignores duplicate callbacks', async () => {

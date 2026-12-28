@@ -21,7 +21,8 @@ let pendingMessage;
 let lastMessages = '';
 let lastFocus = '';
 let optimisticQuestion;
-let wakeInitialized = false;
+let preferencesReady = typeof window.PiVoiceAndroid?.setUiPreference !== 'function';
+let wakeSynced;
 let wakeSyncing = false;
 let attachments = [];
 let preparingImages = false;
@@ -162,6 +163,8 @@ window.__piVoiceRestorePreferences = (values) => {
     if (['language', 'read-language'].includes(key)) $(key).value = value;
   }
   speechEngines.restore(values || {});
+  preferencesReady = true;
+  void syncWakeLock();
   syncAlerts(); controls();
 };
 
@@ -673,17 +676,27 @@ function showWakeStatus(status) {
   if (!status) return;
   setText('wake-status', status.error || (status.active ? 'Stay awake is on while this voice session runs.' : status.shared ? 'Off for this session; other Pi sessions may still keep Termux awake.' : 'Stay awake is off. Android may suspend Termux.'));
 }
+function wakeTarget() {
+  return JSON.stringify([state?.handle, state?.instanceId, state?.sessionId, $('awake').checked]);
+}
 async function syncWakeLock() {
-  if (!sessionReady() || wakeSyncing) return;
-  wakeInitialized = true;
+  if (!preferencesReady || !sessionReady() || wakeSyncing) return;
+  const target = wakeTarget();
+  if (target === wakeSynced) return;
+  wakeSynced = target;
   wakeSyncing = true;
   $('awake').disabled = true;
   try {
     const result = await api('awake', { method: 'POST', body: { enabled: $('awake').checked } });
-    showWakeStatus(result.wakeLock);
+    if (target === wakeTarget()) showWakeStatus(result.wakeLock);
   } catch (error) {
+    if (target !== wakeTarget()) return;
     $('wake-status').textContent = [404, 501].includes(error.status) ? 'Restart Pi once to enable automatic stay-awake controls.' : `Stay-awake request failed: ${error.message}`;
-  } finally { wakeSyncing = false; $('awake').disabled = false; }
+  } finally {
+    wakeSyncing = false;
+    $('awake').disabled = false;
+    if (target !== wakeTarget()) void syncWakeLock();
+  }
 }
 function renderMessages(messages) {
   const key = JSON.stringify(messages);
@@ -743,9 +756,8 @@ const poll = globalThis.PiVoicePolling.create({
     $('directory').textContent = next.cwd || '';
     $('model').textContent = next.model || '';
     $('connection').classList.toggle('disconnected', false);
-    if (changed) wakeInitialized = false;
     if (!wakeSyncing && next.wakeLock) showWakeStatus(next.wakeLock);
-    if (!wakeInitialized && !next.empty) void syncWakeLock();
+    void syncWakeLock();
     if (changed) {
       // Do not automatically send a recording into a newly selected session.
       cancelRecording();
@@ -773,7 +785,7 @@ const poll = globalThis.PiVoicePolling.create({
     offline = true;
     setText('connection', 'Disconnected');
     $('connection').classList.toggle('disconnected', true);
-    if (error.status !== 401) wakeInitialized = false;
+    if (error.status !== 401) wakeSynced = undefined;
     if (sessionState.notificationTarget) {
       reconnectOnFailure = false;
       notice(error.status === 401 ? error.message : error.status === 410 || error.status === 502
@@ -990,7 +1002,11 @@ $('auto-send').addEventListener('change', () => {
   storage.set('auto-send', String($('auto-send').checked));
   if (!$('auto-send').checked) cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
 });
-$('awake').addEventListener('change', () => { storage.set('awake', String($('awake').checked)); void syncWakeLock(); });
+$('awake').addEventListener('change', () => {
+  storage.set('awake', String($('awake').checked));
+  wakeSynced = undefined;
+  void syncWakeLock();
+});
 for (const name of ['sessions', 'activity', 'history', 'settings', 'model']) {
   const dialog = $(`${name}-dialog`);
   $(`open-${name}`).addEventListener('click', () => {
@@ -1093,6 +1109,6 @@ setInterval(() => {
 setAttachments([]);
 // The current APK restores native preferences at onPageFinished before syncing
 // notifications. Older APKs have no preference migration callback.
-if (typeof window.PiVoiceAndroid?.setUiPreference !== 'function') syncAlerts();
+if (preferencesReady) syncAlerts();
 void poll();
 controls();
