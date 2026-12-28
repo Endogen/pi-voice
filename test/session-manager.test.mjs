@@ -58,6 +58,55 @@ test('durable launch reservation recovers after a host crash before launch and r
   assert.equal((await h.manager.spawn(id)).handle, saved.handle);
 });
 
+test('a crash during the very first launch retains the selected session on restart', async (t) => {
+  const h = await fixture(t);
+  h.registry.data.initialized = false;
+  const launch = h.launcher.launch;
+  h.launcher.launch = async (entry) => {
+    await launch(entry);
+    throw new Error('lost tmux acknowledgement');
+  };
+  await assert.rejects(h.manager.initialize(), { status: 502 });
+  const [handle] = h.panes;
+  h.publish(handle);
+  await h.restart();
+  const snapshot = await h.manager.snapshot();
+  assert.equal(snapshot.selected, handle);
+  assert.equal(snapshot.sessions.length, 1);
+  assert.equal(h.calls, 1);
+});
+
+test('a late worker publication clears its startup error and shows the latest recorded activity time', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.advance(50000);
+  assert.match((await h.manager.snapshot()).sessions[0].error, /in time/);
+  h.publish(handle);
+  await mkdir(join(h.directory, 'running'));
+  const updated = Date.now() + 51000;
+  await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify({ ...h.live[0], updated }));
+  const entry = (await h.manager.snapshot()).sessions[0];
+  assert.equal(entry.status, 'ready');
+  assert.equal(entry.error, undefined);
+  assert.equal(entry.updated, updated);
+});
+
+test('a close that timed out while the host was down requires an explicit retry', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  const entry = (await h.manager.snapshot()).sessions[0];
+  let requests = 0;
+  h.client.request = async () => { requests++; };
+  await h.manager.close(handle, entry);
+  h.advance(20000);
+  await h.restart();
+  assert.equal((await h.manager.snapshot()).sessions[0].status, 'close-error');
+  assert.equal(requests, 1, 'An expired intent must not shut down a live task');
+  await h.manager.close(handle, entry);
+  assert.equal(requests, 2);
+});
+
 test('close intent survives endpoint disappearance and host restart; timeout never pretends exit', async (t) => {
   const h = await fixture(t);
   const { handle } = await h.manager.spawn(randomUUID());

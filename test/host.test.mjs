@@ -16,7 +16,7 @@ async function until(check, label, timeout = 10000) {
   while (Date.now() < end) { const value = await check(); if (value) return value; await delay(30); }
   throw new Error(`Timed out: ${label}`);
 }
-async function fixture(t) {
+async function fixture(t, { loseFirstLaunchAck = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'pi-voice-host-'));
   const directory = join(root, 'voice');
   const processes = new Map();
@@ -40,6 +40,7 @@ async function fixture(t) {
         child.once('exit', () => { clearTimeout(timer); reject(new Error(`Worker exited: ${p.error}`)); });
         child.on('message', (message) => { if (message.ready) { clearTimeout(timer); resolve(); } });
       });
+      if (loseFirstLaunchAck && all.length === 1) throw new Error('Lost launch acknowledgement');
     },
   };
   let host;
@@ -66,6 +67,16 @@ async function fixture(t) {
     ready: async (handle) => until(async () => (await request('sessions')).data.sessions.find((e) => (!handle || e.handle === handle) && e.status === 'ready'), 'worker readiness'),
   };
 }
+
+test('a late successful startup retires the launch error even after returning to an empty host', async (t) => {
+  const h = await fixture(t, { loseFirstLaunchAck: true });
+  const first = await h.ready();
+  assert.equal((await h.request('state')).data.handle, first.handle);
+  assert.equal((await h.list()).startupError, undefined);
+  await h.request('session/close', { sessionId: first.sessionId, instanceId: first.instanceId }, first);
+  await until(async () => !(await h.list()).sessions.length, 'worker exit');
+  assert.equal((await h.request('state')).data.error, undefined);
+});
 
 test('closing the FIRST worker preserves the host origin and another process’s running task; last close stays empty', async (t) => {
   const h = await fixture(t);

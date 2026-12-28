@@ -34,7 +34,9 @@ export async function createHost({ directory = stateDir, port = 8865, interval =
         send(200, { role: 'host', protocolVersion, pid: process.pid, instanceId }); return;
       }
       if (req.method === 'GET' && path === '/api/sessions') {
-        send(200, { ...await manager.snapshot(), protocolVersion, startupError }); return;
+        const snapshot = await manager.snapshot();
+        if (snapshot.sessions.some((item) => item.handle === snapshot.selected && item.status === 'ready')) startupError = undefined;
+        send(200, { ...snapshot, protocolVersion, startupError }); return;
       }
       if (req.method === 'GET' && path === '/api/state') {
         const selected = handle || registry.data.selected;
@@ -42,10 +44,12 @@ export async function createHost({ directory = stateDir, port = 8865, interval =
         try { if (selected) entry = await manager.target(selected); }
         catch (error) { if (handle || error.status !== 410) throw error; }
         if (!entry) {
+          const current = registry.data.entries[selected];
           send(200, { empty: true, title: 'Pi Voice', messages: [], voiceVersion: version,
-            sessionId: '', selected, status: selected ? registry.data.entries[selected]?.status : 'empty', error: startupError });
+            sessionId: '', selected, status: current?.status || 'empty', error: current?.error || startupError });
         } else {
           const state = await client.request(entry, 'state');
+          if (selected === registry.data.selected) startupError = undefined;
           send(200, { ...state, handle: entry.handle, instanceId: entry.instanceId });
         }
         return;

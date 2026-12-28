@@ -1782,6 +1782,22 @@ test('Restore joins a launch in flight and survives a lost acknowledgement', asy
   assert.ok(vm.runInContext('sessionState.spawnRequest', h.context), 'Still watching for the launched Pi; no second POST');
 });
 
+test('the first host state and later transitions replace empty conversation instructions', async () => {
+  const empty = { empty: true, sessionId: '', messages: [], status: 'starting' };
+  const h = await setup({ initialState: () => Response.json(empty) });
+  assert.match(h.el('latest-answer').textContent, /Starting Pi/);
+  empty.status = 'empty';
+  await vm.runInContext('poll()', h.context);
+  assert.match(h.el('latest-answer').textContent, /Start a new session/);
+  empty.error = 'Could not start the host worker';
+  await vm.runInContext('poll()', h.context);
+  assert.equal(h.el('latest-answer').textContent, empty.error);
+  h.network.state = () => Response.json(h.state);
+  await vm.runInContext('poll()', h.context);
+  assert.match(h.el('latest-answer').textContent, /Tap the microphone/);
+  assert.doesNotMatch(h.el('notice').textContent, /Pi switched sessions/);
+});
+
 test('empty host stays connected, permits New, and blocks prompt and speech without a session', async () => {
   const h = await setup({ auto: true });
   h.sessions.length = 0;

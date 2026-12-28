@@ -634,13 +634,24 @@ function displayAnswer(message, active = false) {
     : message.stopReason === 'aborted' ? 'This task was stopped before it finished. Review Activity before continuing.' : '';
   return [message.text, failure].filter(Boolean).join('\n\n');
 }
+function emptyAnswer(busy, question) {
+  if (state?.empty) {
+    if (state.error) return state.error;
+    if (state.status === 'starting') return 'Starting Pi…';
+    if (state.status === 'closing') return 'Closing the conversation…';
+    return 'Start a new session or restore one from Sessions.';
+  }
+  if (busy) return 'Working on your request… Tap the line above to watch live.';
+  return question ? 'No reply yet. Ask Pi to continue, or send your next question.' : 'Tap the microphone or type a question below.';
+}
 function renderLatest(messages) {
   const { question, answer } = latestExchange(messages);
   const waiting = Boolean(optimisticQuestion);
   const questionText = displayQuestion(optimisticQuestion || question);
   const busy = connected && (state?.busy || state?.pending || sending || waiting);
   const answerText = waiting ? '' : displayAnswer(answer, busy);
-  const key = JSON.stringify([questionText, answerText, Boolean(busy)]);
+  const placeholder = answerText ? '' : emptyAnswer(busy, questionText);
+  const key = JSON.stringify([questionText, answerText, placeholder]);
   if (key === lastFocus) return;
   lastFocus = key;
   $('question-card').hidden = !questionText;
@@ -651,7 +662,7 @@ function renderLatest(messages) {
     if (answerText) renderBody(pane, answerText, true, 'answer-pane ');
     else {
       pane.className = `answer-pane empty-answer${busy || questionText ? '' : ' idle-empty'}`;
-      pane.textContent = state?.empty ? (state.error || (state.status === 'starting' ? 'Starting Pi…' : state.status === 'closing' ? 'Closing the conversation…' : 'Start a new session or restore one from Sessions.')) : busy ? 'Working on your request… Tap the line above to watch live.' : questionText ? 'No reply yet. Ask Pi to continue, or send your next question.' : 'Tap the microphone or type a question below.';
+      pane.textContent = placeholder;
     }
     pane.dataset.content = answerText;
     pane.dataset.question = questionText;
@@ -705,6 +716,7 @@ const poll = globalThis.PiVoicePolling.create({
     sessionState.switchPending = false;
     const wasConnected = connected;
     const changed = state && (state.sessionId !== next.sessionId || state.instanceId !== next.instanceId);
+    const replaced = changed && !state.empty && !userSwitch;
     if (optimisticQuestion) {
       const latest = latestExchange(next.messages);
       const isOurQuestion = latest.question?.text === optimisticQuestion.text && (latest.question?.imageCount || 0) === optimisticQuestion.imageCount && JSON.stringify(latest.question) !== optimisticQuestion.baseline;
@@ -738,7 +750,7 @@ const poll = globalThis.PiVoicePolling.create({
       // Do not automatically send a recording into a newly selected session.
       cancelRecording();
       cancelAutoSend();
-      if (!userSwitch) notice('Pi switched sessions. Review the connected session before sending.', true);
+      if (replaced) notice('Pi switched sessions. Review the connected session before sending.', true);
     } else if (!wasConnected) {
       notice('Connected. Ready when you are.');
       void pollSessions();

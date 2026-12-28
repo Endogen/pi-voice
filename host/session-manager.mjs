@@ -44,6 +44,13 @@ export function createSessionManager({ directory, registry, launcher, client, cw
     status: e.status, error: e.error, operationId: e.operationId, updated: e.updated,
     capabilities: { close: Boolean(e.managed && e.compatible && ['ready', 'close-error'].includes(e.status)) } });
 
+  function closeExpired(entry) {
+    if (now() - entry.closeIntent.at < closeTimeout) return false;
+    entry.status = 'close-error';
+    entry.error = 'Pi has not exited. Review it in Termux or retry Close.';
+    return true;
+  }
+
   async function reconcile() {
     const before = JSON.stringify(data);
     const live = await discover();
@@ -65,21 +72,20 @@ export function createSessionManager({ directory, registry, launcher, client, cw
       Object.assign(entry, { pid: worker.pid, instanceId: worker.instanceId, compatible, sessionId: worker.sessionId,
         title: worker.title, cwd: worker.cwd, model: worker.model, busy: worker.busy, pending: worker.pending, replyId: worker.replyId,
         status: closing ? entry.status : compatible ? 'ready' : 'incompatible' });
+      if (entry.status === 'ready') delete entry.error;
       const record = await readFile(join(directory, 'running', `${worker.pid}.json`), 'utf8').then(JSON.parse).catch(() => null);
       if (record?.instanceId === entry.instanceId && record?.sessionId === entry.sessionId) {
         entry.sessionFile = record.sessionFile;
         entry.identity = record.identity;
+        if (Number.isFinite(record.updated)) entry.updated = record.updated;
       }
       seen.add(handle);
-      if (closing && entry.status === 'closing') {
+      if (entry.status === 'closing') {
         if (entry.sessionId !== entry.closeIntent.sessionId) {
           entry.status = 'close-error'; entry.error = 'The conversation changed before shutdown. Review it before closing again.';
-        } else {
+        } else if (!closeExpired(entry)) {
           try { await client.request(entry, 'session/close', { sessionId: entry.closeIntent.sessionId }); }
           catch { /* Reconcile actual exit below or retry until the deadline. */ }
-          if (now() - entry.closeIntent.at > closeTimeout) {
-            entry.status = 'close-error'; entry.error = 'Pi has not exited. Review it in Termux or retry Close.';
-          }
         }
       }
     }
@@ -96,9 +102,7 @@ export function createSessionManager({ directory, registry, launcher, client, cw
         if (!processLive && !terminalLive) {
           entry.status = 'closed'; delete entry.error;
           if (data.selected === entry.handle) data.selected = chooseRemaining(entry.handle);
-        } else if (now() - entry.closeIntent.at > closeTimeout) {
-          entry.status = 'close-error'; entry.error = 'Pi has not exited. Review it in Termux or retry Close.';
-        }
+        } else if (entry.status === 'closing') closeExpired(entry);
       } else if (active(entry)) {
         entry.status = processLive || terminalLive ? 'unavailable' : 'stopped';
       }
@@ -136,6 +140,8 @@ export function createSessionManager({ directory, registry, launcher, client, cw
     delete entry.pid; delete entry.identity; delete entry.error; delete entry.closeIntent;
     data.entries[entry.handle] = entry;
     data.operations[id] = { kind, handle: entry.handle };
+    // The first worker and its selection must survive the same crash.
+    if (!data.initialized) data.selected = entry.handle;
     data.initialized = true;
     await save(); // Durable reservation BEFORE creating a process.
     try { await launcher.launch(entry); }
@@ -159,7 +165,7 @@ export function createSessionManager({ directory, registry, launcher, client, cw
           const existing = entries().find((e) => e.status === 'ready');
           const saved = entries().filter((e) => e.status === 'stopped').sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
           if (existing) { data.selected = existing.handle; data.initialized = true; await save(); }
-          else { const result = await start(randomUUID(), saved?.handle); data.selected = result.handle; await save(); }
+          else await start(randomUUID(), saved?.handle);
         } else if (data.selected && data.entries[data.selected]?.status === 'stopped' && await resumable(data.entries[data.selected])) {
           await start(randomUUID(), data.selected);
         }
