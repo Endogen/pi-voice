@@ -174,7 +174,7 @@ test('extension connects the existing session, queues speech, exposes replies an
   await h.events.get('session_shutdown')({ reason: 'reload' }, h.ctx);
   assert.deepEqual(await readdir(join(stateDir, 'endpoints')), []);
   await assert.rejects(fetch(`${ep.origin}/api/state`));
-  // Fresh runtime reuses credentials and the default port, so the home-screen app reconnects.
+  // The replacement runtime reuses the process credentials and assigned port.
   const replacement = harness();
   await replacement.events.get('session_start')({ reason: 'reload' }, replacement.ctx);
   t.after(() => replacement.events.get('session_shutdown')({ reason: 'quit' }, replacement.ctx));
@@ -261,10 +261,23 @@ test('new-session control is one-shot, requires its ticket and reports busy/canc
   assert.match((await state()).newSessionAction.error, /Session creation failed/);
 });
 
+test('a concurrent interactive worker does not claim an RPC worker’s port during reload', async (t) => {
+  const first = harness();
+  await first.events.get('session_start')({ reason: 'startup' }, first.ctx);
+  const before = await endpoint();
+  await first.events.get('session_shutdown')({ reason: 'reload' }, first.ctx);
+  const interactive = await createVoiceBridge({ token: 'c'.repeat(64), getState: () => ({}) });
+  t.after(() => interactive.close());
+  const replacement = harness();
+  await replacement.events.get('session_start')({ reason: 'reload' }, replacement.ctx);
+  t.after(() => replacement.events.get('session_shutdown')({ reason: 'quit' }, replacement.ctx));
+  assert.equal((await endpoint()).origin, before.origin);
+});
+
 test('new-session replacement keeps the same non-default port even if an earlier port becomes free', async (t) => {
   const blocker = await createVoiceBridge({ token: 'b'.repeat(64), getState: () => ({}), port: 8765 });
   t.after(() => blocker.close());
-  const h = harness();
+  const h = harness('tui');
   await h.events.get('session_start')({ reason: 'startup' }, h.ctx);
   t.after(() => h.events.get('session_shutdown')({ reason: 'quit' }, h.ctx));
   const before = await endpoint();
@@ -274,7 +287,7 @@ test('new-session replacement keeps the same non-default port even if an earlier
     await h.events.get('session_shutdown')({ reason: 'new' }, h.ctx);
     assert.equal((await stat(join(stateDir, `reconnect-${process.pid}.json`))).mode & 0o777, 0o600);
     await blocker.close();
-    replacement = harness();
+    replacement = harness('tui');
     replacement.ctx.sessionManager.getSessionId = () => 'fresh-session';
     replacement.branch.length = 0;
     t.after(() => replacement.events.get('session_shutdown')({ reason: 'quit' }, replacement.ctx));

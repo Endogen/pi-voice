@@ -160,7 +160,9 @@ export default function installVoiceExtension(pi, { wakeLock = createWakeLock({ 
     })
     .filter((message) => message.text || message.imageCount || message.stopReason);
 
-  async function start(ctx, port) {
+  // Isolated RPC runs must not compete with interactive workers for the first
+  // free port during runtime replacement. Reuse an explicit reconnect port.
+  async function start(ctx, port = ctx.mode === 'rpc' ? 0 : undefined) {
     context = ctx;
     if (bridge) return bridge;
     if (starting) return starting;
