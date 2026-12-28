@@ -192,6 +192,9 @@ test('host model switching is explicit-target, isolated per process, capability-
   assert.equal((await h.request('model', body, first)).status, 409, 'Busy worker must not change models');
   h.processes.get(first.handle).child.send('finish');
   const before = await until(async () => { const state = (await h.request('state', undefined, first)).data; return !state.busy && state.messages.length === 2 ? state : null; }, 'first turn completion');
+  const sessions = (await h.request('sessions')).data.sessions;
+  assert.equal(sessions.find((s) => s.handle === first.handle).replyId, before.messages.at(-1).id);
+  assert.equal(sessions.find((s) => s.handle === second.handle).replyId, null);
   assert.equal((await h.request('model', body)).status, 400);
   assert.equal((await h.request('model', body, { ...first, instanceId: 'old-process' })).status, 409);
   assert.equal((await h.request('model', { ...body, sessionId: 'stale-conversation' }, first)).status, 409);

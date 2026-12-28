@@ -55,6 +55,28 @@ async function shellSetup(t) {
   return { bridge, request };
 }
 
+test('session summaries identify only successful replies to the latest question without exposing reply text', async (t) => {
+  const messages = [];
+  const { request } = await setup(t, { getState: () => ({ sessionId: 'session-1', messages }) });
+  async function replyId() {
+    const summary = await (await request('/api/state?summary=1')).json();
+    assert.equal(summary.messages, undefined);
+    assert.doesNotMatch(JSON.stringify(summary), /private reply/);
+    return summary.replyId;
+  }
+  assert.equal(await replyId(), null);
+  messages.push({ role: 'assistant', id: 'one', text: 'private reply' });
+  assert.equal(await replyId(), 'one');
+  messages.push({ role: 'user', id: 'two', text: 'Next?' });
+  assert.equal(await replyId(), null);
+  for (const stopReason of ['aborted', 'error']) {
+    messages.push({ role: 'assistant', id: 'three', text: 'private reply', stopReason });
+    assert.equal(await replyId(), null);
+  }
+  messages.push({ role: 'assistant', id: 'empty', text: '  ' });
+  assert.equal(await replyId(), null);
+});
+
 test('serves the app shell, scripts and icons with no external dependencies', async (t) => {
   const { bridge } = await shellSetup(t);
   for (const path of ['/', '/app.js', '/style.css', '/icon-192.png']) {

@@ -40,7 +40,7 @@ export function createSessionManager({ directory, registry, launcher, client, cw
   const chooseRemaining = (except) => entries().filter((e) => e.handle !== except && e.status === 'ready')
     .sort((a, b) => (b.viewed || 0) - (a.viewed || 0))[0]?.handle || null;
   const publicEntry = (e) => ({ handle: e.handle, managed: Boolean(e.managed), pid: e.pid, instanceId: e.instanceId, sessionId: e.sessionId,
-    title: e.title || 'New session', cwd: e.cwd, model: e.model, busy: e.busy, pending: e.pending,
+    title: e.title || 'New session', cwd: e.cwd, model: e.model, busy: e.busy, pending: e.pending, replyId: e.replyId,
     status: e.status, error: e.error, operationId: e.operationId, updated: e.updated,
     capabilities: { close: Boolean(e.managed && e.compatible && ['ready', 'close-error'].includes(e.status)) } });
 
@@ -63,7 +63,7 @@ export function createSessionManager({ directory, registry, launcher, client, cw
         delete entry.identity;
       }
       Object.assign(entry, { pid: worker.pid, instanceId: worker.instanceId, compatible, sessionId: worker.sessionId,
-        title: worker.title, cwd: worker.cwd, model: worker.model, busy: worker.busy, pending: worker.pending,
+        title: worker.title, cwd: worker.cwd, model: worker.model, busy: worker.busy, pending: worker.pending, replyId: worker.replyId,
         status: closing ? entry.status : compatible ? 'ready' : 'incompatible' });
       const record = await readFile(join(directory, 'running', `${worker.pid}.json`), 'utf8').then(JSON.parse).catch(() => null);
       if (record?.instanceId === entry.instanceId && record?.sessionId === entry.sessionId) {

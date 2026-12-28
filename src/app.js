@@ -716,7 +716,7 @@ const poll = globalThis.PiVoicePolling.create({
     // than when it was last idle. Pi may store the final message while still
     // busy, so consecutive polls are not compared. Switches only set a baseline.
     const lastReply = latestExchange(next.messages).answer;
-    const answer = lastReply?.stopReason ? null : lastReply?.id ?? null;
+    const answer = lastReply?.stopReason || !lastReply?.text?.trim() ? null : lastReply.id;
     const sameSession = state && !changed && !userSwitch && state.handle === next.handle;
     const idle = !next.busy && !next.pending;
     const replied = Boolean(sameSession && idle && answer && answer !== replyBaseline);
@@ -726,7 +726,7 @@ const poll = globalThis.PiVoicePolling.create({
     offline = false;
     if (replied) replyArrived();
     reconnectOnFailure = false;
-    sessionState.unread.delete(next.handle);
+    sessionsController.viewed(next, replyBaseline);
     $('session').textContent = next.empty ? 'No active conversation' : `${next.sessionName} · ${next.sessionId.slice(0, 8)}`;
     $('directory').textContent = next.cwd || '';
     $('model').textContent = next.model || '';

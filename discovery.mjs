@@ -43,6 +43,7 @@ export async function discoverConnections(directory, { signal } = {}) {
         pid: state.pid, handle: text(state.handle, 80), instanceId: text(state.instanceId, 80), protocolVersion: state.protocolVersion, managed: state.managed === true, terminal: state.terminal, sessionId: state.sessionId, cwd: text(state.cwd, 4096), url: `${endpoint.origin}/#${endpoint.token}`,
         title: text(state.title) || text(state.sessionName), model: text(state.model), preview: text(state.preview),
         busy: Boolean(state.busy), pending: Boolean(state.pending),
+        replyId: state.replyId === null ? null : text(state.replyId) || undefined,
       };
     } catch {
       // A cancelled scan is incomplete: never return a partial list that might

@@ -30,6 +30,13 @@ export function termuxSpeech({ signal, timeout = 45000 } = {}) {
   });
 }
 
+function sessionSummary({ messages = [], ...summary }) {
+  const last = messages.at(-1);
+  const replied = last?.role === 'assistant' && !last.stopReason && last.text.trim();
+  return { ...summary, replyId: replied ? last.id : null,
+    preview: messages.findLast((message) => message.role === 'user')?.text?.slice(0, 160) || '' };
+}
+
 /** Adapter for exactly one Pi process. No discovery, launch, or peer relay. */
 export async function createVoiceBridge({ token, getState, getActivity, getModels, onModel, onThinking, onCompact, onPrompt, onAbort, onAwake, onNewSession, onClose,
   pid = process.pid, instanceId, retries = [], speech = termuxSpeech, port = 8765 }) {
@@ -43,11 +50,7 @@ export async function createVoiceBridge({ token, getState, getActivity, getModel
       if (req.method === 'GET' && path === '/api/state') {
         const state = { ...getState(), listening: Boolean(listener) };
         if (new URL(req.url, 'http://127.0.0.1').searchParams.get('summary') !== '1') send(200, state);
-        else {
-          // Lightweight form for the session switcher: no message history.
-          const { messages = [], ...summary } = state;
-          send(200, { ...summary, preview: messages.findLast((message) => message.role === 'user')?.text?.slice(0, 160) || '' });
-        }
+        else send(200, sessionSummary(state));
       } else if (req.method === 'GET' && path === '/api/activity') {
         if (!getActivity) throw fail(501, 'Live activity is not installed. Restart Pi after updating.');
         send(200, getActivity());

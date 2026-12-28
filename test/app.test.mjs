@@ -1388,6 +1388,9 @@ test('a new reply chimes and vibrates once; switching sessions or loading histor
   h.network.state = (handle) => Response.json(handle === 'session-200' ? { ...h.state, handle: 'session-200', instanceId: 'instance-200', status: 'ready', capabilities: { close: true }, sessionId: 'two', messages: [{ id: 'b1', role: 'assistant', text: 'Other' }] } : h.state);
   await vm.runInContext('selectTarget("session-200"); poll()', h.context);
   assert.equal(h.tones.length, 2, 'A switch shows an existing reply silently');
+  h.sessions[0].replyId = 'a1';
+  await vm.runInContext('pollSessions()', h.context);
+  assert.equal(h.tones.length, 2, 'The next session list must not announce the foreground reply again');
   h.el('sound').checked = false;
   h.el('haptics').checked = false;
   h.network.state = (handle) => Response.json({ ...h.state, handle: 'session-200', instanceId: 'instance-200', status: 'ready', capabilities: { close: true }, sessionId: 'two', messages: [{ id: 'b2', role: 'assistant', text: 'Newer' }] });
@@ -1410,6 +1413,37 @@ test('a background session finishing also announces its reply while the app is o
   h.sessions[1].busy = false;
   await vm.runInContext('pollSessions()', h.context);
   assert.equal(h.tones.length, 2, 'Hidden pages leave alerts to the app notification');
+});
+
+test('background alerts require a new successful reply in the same conversation', async () => {
+  const h = await setup();
+  h.document.listeners.pointerdown();
+  const other = { handle: 'session-200', instanceId: 'instance-200', sessionId: 'two', status: 'starting', replyId: null };
+  h.sessions.push(other);
+  const update = async (change) => {
+    Object.assign(other, change);
+    await vm.runInContext('pollSessions()', h.context);
+  };
+  await update({});
+  await update({ status: 'ready', replyId: 'history' });
+  await update({ status: 'unavailable' });
+  await update({ status: 'ready' });
+  await update({ busy: true });
+  await update({ busy: false, replyId: null });
+  await update({ sessionId: 'replacement', replyId: 'older' });
+  assert.deepEqual(h.tones, []);
+  assert.equal(h.el('sessions-badge').classes.has('unread'), false);
+  // The entire task may finish between two polls.
+  await update({ replyId: 'fresh' });
+  await update({});
+  assert.equal(h.tones.length, 2);
+  assert.equal(h.el('sessions-badge').classes.has('unread'), true);
+  await update({ sessionId: 'different' });
+  assert.equal(h.el('sessions-badge').classes.has('unread'), false);
+  await update({ busy: true, replyId: 'final' });
+  assert.equal(h.tones.length, 2);
+  await update({ busy: false });
+  assert.equal(h.tones.length, 4);
 });
 
 test('haptics follow actions, and settings reach the native reply receiver', async () => {

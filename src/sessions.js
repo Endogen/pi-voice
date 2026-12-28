@@ -7,7 +7,7 @@
       notificationTarget: undefined, spawnRequest: undefined, switchPending: false, stopped: [], unread: new Set() };
     let selectionWrite = Promise.resolve();
     let sessionsPolling = false;
-    const sessionBusy = new Map();
+    const lastSeen = new Map();
     function canStart() {
       const { connected, sending, listening, preparingImages } = app();
       return connected && !sessionStarting() && !modelChanging() && !sessionState.spawnRequest
@@ -238,6 +238,27 @@
           ? 'New sessions always run alongside this one, even while Pi is working. Switch back any time. Up to 4 sessions can run at once.'
           : `No session is running. Start a new one${sessionState.stopped.length ? ' or restore one stopped earlier' : ''} to talk to Pi.`;
     }
+    function viewed({ handle, sessionId, instanceId }, replyId) {
+      sessionState.unread.delete(handle);
+      if (handle) lastSeen.set(handle, { sessionId, instanceId, replyId });
+    }
+    function trackReply(item) {
+      const { handle, sessionId, instanceId, replyId } = item;
+      if (handle === currentHandle()) return; // Foreground state polls own this baseline.
+      const previous = lastSeen.get(handle);
+      const same = previous && previous.sessionId === sessionId && previous.instanceId === instanceId;
+      if (!same) sessionState.unread.delete(handle);
+      if (item.status !== 'ready') { lastSeen.delete(handle); return; }
+      const working = item.busy || item.pending;
+      // Older workers lack reply IDs. Only those need the busy-to-idle fallback.
+      const arrived = replyId === undefined ? previous?.working : replyId && replyId !== previous?.replyId;
+      if (same && !working && arrived) {
+        sessionState.unread.add(handle);
+        replyArrived();
+      }
+      // Pi can persist a reply before going idle. Hold the last idle baseline.
+      lastSeen.set(handle, { sessionId, instanceId, working, replyId: working && same ? previous.replyId : replyId });
+    }
     async function pollSessions() {
       // The host's session/restore UI must work even when the notified worker is gone.
       if (sessionsPolling || !sessionState.sessionsSupported) return;
@@ -245,13 +266,8 @@
       try {
         const result = await api('sessions', { handle: null });
         const list = Array.isArray(result.sessions) ? result.sessions : [];
-        for (const item of list) {
-          const working = Boolean(item.status !== 'ready' || item.busy || item.pending);
-          // A background session that finishes gets a "new reply" marker.
-          if (item.handle !== currentHandle() && sessionBusy.get(item.handle) && !working) { sessionState.unread.add(item.handle); replyArrived(); }
-          sessionBusy.set(item.handle, working);
-        }
-        for (const handle of [...sessionBusy.keys()]) if (!list.some((item) => item.handle === handle)) { sessionState.unread.delete(handle); sessionBusy.delete(handle); }
+        for (const item of list) trackReply(item);
+        for (const handle of lastSeen.keys()) if (!list.some((item) => item.handle === handle)) { sessionState.unread.delete(handle); lastSeen.delete(handle); }
         sessionState.sessions = list;
         // A list is only a snapshot, never authority to change the displayed Pi.
         // The explicit state request handles a worker that really became unavailable.
@@ -269,7 +285,7 @@
       }
     }
 
-    return { state: sessionState, startNewSession, checkSpawn, rememberSelection, finishNotification,
+    return { state: sessionState, startNewSession, checkSpawn, rememberSelection, finishNotification, viewed,
       openNotificationWhenReady, selectTarget, switchTo, restoreSession, forgetSession, closeSession, renderSessions, pollSessions };
   }
   globalThis.PiVoiceSessions = Object.freeze({ create });
