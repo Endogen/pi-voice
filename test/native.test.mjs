@@ -226,3 +226,13 @@ test('native setup inspects by default, backs up once on enable, and reloads set
   assert.equal(await readFile(join(home, '.termux', backups[0]), 'utf8'), original);
   assert.deepEqual(calls, Array(2).fill(join(home, 'bin/termux-reload-settings')));
 });
+
+test('Android keeps a tapped notification until the current request acknowledges the displayed conversation', async () => {
+  const sources = new URL('../native/java/com/pivoice/app/', import.meta.url);
+  const receiver = await readFile(new URL('ReplyReceiver.java', sources), 'utf8');
+  const activity = await readFile(new URL('MainActivity.java', sources), 'utf8');
+  assert.equal(receiver.includes('.setAutoCancel(true)'), false, 'A tap can fail to load the requested conversation');
+  const acknowledge = activity.slice(activity.indexOf('private void acknowledgeNotification'), activity.indexOf('@JavascriptInterface public void reconnect'));
+  assert.match(acknowledge, /String tag = openRequest\.complete\(handle, sessionId\);\s+if \(tag == null\) return;/, 'An older tap cannot retire another notification');
+  assert.match(acknowledge, /if \(opened\) \{[^}]*notifications\.cancel\(tag, 0\)/);
+});

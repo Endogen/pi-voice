@@ -546,16 +546,16 @@ public final class MainActivity extends Activity {
 
         private void acknowledgeNotification(String handle, String sessionId, boolean opened) {
             if (!trustedPage() || !resumed || panel.getVisibility() != View.GONE) return;
-            if (openRequest.complete(handle, sessionId)) {
-                // Do not replay the original notification after recreation.
-                Intent intent = getIntent();
-                if (intent != null) {
-                    intent.removeExtra(EXTRA_HANDLE); intent.removeExtra(EXTRA_SESSION_ID); intent.removeExtra(EXTRA_OPEN_KEY);
-                }
+            String tag = openRequest.complete(handle, sessionId);
+            if (tag == null) return;
+            // Do not replay the original notification after recreation.
+            Intent intent = getIntent();
+            if (intent != null) {
+                intent.removeExtra(EXTRA_HANDLE); intent.removeExtra(EXTRA_SESSION_ID); intent.removeExtra(EXTRA_OPEN_KEY);
             }
             if (opened) {
                 NotificationManager notifications = getSystemService(NotificationManager.class);
-                if (notifications != null) notifications.cancel(SessionOpenRequest.tag(handle, sessionId), 0);
+                if (notifications != null) notifications.cancel(tag, 0);
             }
         }
         @JavascriptInterface public void reconnect() {

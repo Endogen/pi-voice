@@ -56,7 +56,8 @@ public final class ReplyReceiver extends BroadcastReceiver {
             .setSmallIcon(R.drawable.notify).setColor(0xFF93B4FF)
             .setContentTitle(heading).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden)
-            .setAutoCancel(true).setContentIntent(tap).setWhen(time).setShowWhen(true)
+            // MainActivity dismisses this only after the page opens the target.
+            .setContentIntent(tap).setWhen(time).setShowWhen(true)
             .build();
         // One notification per session: a newer reply replaces the older one.
         manager.notify(tag, 0, notification);

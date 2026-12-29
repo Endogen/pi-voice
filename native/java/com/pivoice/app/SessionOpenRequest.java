@@ -23,11 +23,13 @@ final class SessionOpenRequest {
         return handle != null && handle.equals(shownHandle) && (sessionId == null || sessionId.equals(shownSessionId));
     }
 
-    boolean complete(String shownHandle, String shownSessionId) {
-        if (!matches(shownHandle, shownSessionId)) return false;
+    String complete(String shownHandle, String shownSessionId) {
+        if (!matches(shownHandle, shownSessionId)) return null;
+        // A legacy tap has a handle-only tag, even if the page knows the conversation.
+        String notification = tag(handle, sessionId);
         handle = null;
         sessionId = null;
-        return true;
+        return notification;
     }
 
     static String tag(String handle, String sessionId) {
