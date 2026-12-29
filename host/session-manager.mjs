@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { discoverConnections } from '../discovery.mjs';
 import { alive, resumable, stoppedRecords } from '../running.mjs';
-import { protocolVersion, validId } from '../config.mjs';
+import { protocolVersion, validId, validSessionId } from '../config.mjs';
 import { fail } from '../transport.mjs';
 
 const active = (entry) => ['ready', 'starting', 'unavailable', 'closing', 'close-error', 'incompatible'].includes(entry.status);
@@ -22,9 +22,11 @@ function canUpdate(entry, worker) {
   return entry.status !== 'closed' && (!entry.managed || entry.instanceId === worker.instanceId);
 }
 
-function updateWorker(entry, worker, compatible) {
+function updateWorker(entry, worker, compatible, now) {
   const closing = ['closing', 'close-error'].includes(entry.status);
+  entry.conversationSince ??= now;
   if (entry.sessionId !== worker.sessionId) {
+    entry.conversationSince = now;
     delete entry.sessionFile;
     delete entry.identity;
   }
@@ -50,6 +52,27 @@ function sameProcess(entry, record) {
   if (entry.pid !== record.pid) return false;
   if (entry.instanceId && record.instanceId) return entry.instanceId === record.instanceId;
   return entry.sessionId === record.sessionId;
+}
+
+function newerConversation(entry, record) {
+  // A last save from the same Pi can follow a terminal switch between polls.
+  // An older record must never undo a switch we already saw or a later Close.
+  const since = Math.max(entry.conversationSince ?? Infinity, entry.updated || 0, entry.closeIntent?.at || 0);
+  return record.handle === entry.handle && validId(record.instanceId) && validSessionId(record.sessionId)
+    && Number.isFinite(record.updated) && record.updated > since;
+}
+
+function recoverLastSave(entry, record) {
+  if (entry.sessionId === record.sessionId) {
+    // Pi may have saved its first message after our last successful probe.
+    if (entry.status === 'stopped' && !entry.sessionFile) applyRecord(entry, record);
+    return;
+  }
+  if (!['stopped', 'closed'].includes(entry.status) || !newerConversation(entry, record)) return;
+  Object.assign(entry, { status: 'stopped', sessionId: record.sessionId, title: record.title, cwd: record.cwd,
+    conversationSince: record.updated });
+  delete entry.closeIntent;
+  applyRecord(entry, record);
 }
 
 /** Single writer for lifecycle state. Dependencies are injectable for crash tests. */
@@ -136,7 +159,7 @@ class SessionManager {
     let entry = this.data.entries[handle];
     if (entry && !canUpdate(entry, worker)) return;
     entry ||= this.data.entries[handle] = { handle, managed: false };
-    updateWorker(entry, worker, compatible);
+    updateWorker(entry, worker, compatible, this.now());
     await loadRecord(this.directory, entry, worker);
     if (entry.status === 'closing') await this.retryClose(entry);
     return handle;
@@ -159,7 +182,7 @@ class SessionManager {
     if (!live) {
       // A refused close belongs to the old conversation, even after Pi exits.
       entry.status = entry.sessionId === entry.closeIntent.sessionId ? 'closed' : 'stopped';
-      delete entry.closeIntent;
+      if (entry.status === 'stopped') delete entry.closeIntent;
       delete entry.error;
     } else if (entry.status === 'closing') this.closeExpired(entry);
   }
@@ -180,8 +203,7 @@ class SessionManager {
     for (const old of await stoppedRecords(this.directory, { isAlive: this.isAlive })) {
       const known = this.entries().find((entry) => sameProcess(entry, old));
       if (known) {
-        // Pi may have saved its first message after our last successful probe.
-        if (known.status === 'stopped' && !known.sessionFile) applyRecord(known, old);
+        recoverLastSave(known, old);
         continue;
       }
       if (this.entries().some((entry) => entry.sessionFile === old.sessionFile)) continue;

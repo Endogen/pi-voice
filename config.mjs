@@ -6,6 +6,7 @@ import { mkdir, chmod, readFile, writeFile } from 'node:fs/promises';
 export const stateDir = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'), 'voice');
 export const protocolVersion = 1;
 export const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9-]{8,80}$/.test(id);
+export const validSessionId = (id) => typeof id === 'string' && /^[a-zA-Z0-9-]{1,128}$/.test(id);
 
 export async function loadToken(directory = stateDir) {
   await mkdir(directory, { recursive: true, mode: 0o700 });

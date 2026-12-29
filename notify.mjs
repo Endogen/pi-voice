@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { validId } from './config.mjs';
+import { validId, validSessionId } from './config.mjs';
 import { join } from 'node:path';
 
 // "Pi replied" alerts for Pi Voice on Android. The app's receiver shows a
@@ -27,7 +27,7 @@ export function replySignature(token, { pid, handle, sessionId, time, title, tex
 
 function canNotify(prefix, token, handle, sessionId) {
   if (!validId(handle) || !prefix.includes('com.termux') || !/^[a-f0-9]{64}$/.test(token || '')) return false;
-  if (sessionId !== undefined && !/^[a-zA-Z0-9-]{1,128}$/.test(sessionId || '')) return false;
+  if (sessionId !== undefined && !validSessionId(sessionId)) return false;
   return true;
 }
 

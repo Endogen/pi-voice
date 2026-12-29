@@ -353,6 +353,59 @@ test('the last running record can make a stopped worker restorable between host 
   assert.equal(h.registry.data.entries[handle].sessionFile, sessionFile);
 });
 
+for (const closing of [false, true]) {
+  test(`a terminal conversation saved after the last host poll survives a crash${closing ? ' during Close' : ''}`, async (t) => {
+    const h = await fixture(t);
+    const { handle } = await h.manager.spawn(randomUUID());
+    h.publish(handle);
+    const oldFile = join(h.directory, 'previous.jsonl');
+    const newFile = join(h.directory, 'latest.jsonl');
+    await writeFile(oldFile, '{}\n');
+    await writeFile(newFile, '{}\n');
+    await mkdir(join(h.directory, 'running'));
+    const path = join(h.directory, 'running', '9001.json');
+    const now = Date.now();
+    await writeFile(path, JSON.stringify({ ...h.live[0], sessionFile: oldFile, updated: now }));
+    await h.manager.select(handle);
+    if (closing) await h.manager.close(handle, h.live[0]);
+    // The host never sees the replacement via discovery, only its final save.
+    h.advance(2000);
+    await writeFile(path, JSON.stringify({ ...h.live[0], sessionId: 'newer-session', title: 'Latest', sessionFile: newFile, updated: now + 1000 }));
+    h.live.length = 0;
+    h.panes.clear();
+    h.alive.clear();
+    const { stopped } = await h.manager.snapshot();
+    assert.deepEqual(stopped.map((e) => [e.handle, e.sessionId, e.title, e.restorable]), [[handle, 'newer-session', 'Latest', true]]);
+    await h.restart();
+    if (closing) await h.manager.restore(randomUUID(), handle);
+    assert.equal(h.calls, 2);
+    assert.equal(h.registry.data.entries[handle].sessionFile, newFile);
+  });
+}
+
+test('only newer evidence for the same handle can supersede an intentional Close', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  await h.manager.reconcile();
+  h.advance(1000);
+  await h.manager.close(handle, h.live[0]);
+  const closedAt = h.registry.data.entries[handle].closeIntent.at;
+  const sessionFile = join(h.directory, 'another.jsonl');
+  await writeFile(sessionFile, '{}\n');
+  await mkdir(join(h.directory, 'running'));
+  const other = { ...h.live[0], sessionId: 'other-conversation', updated: closedAt + 1, sessionFile };
+  h.live.length = 0;
+  h.panes.clear();
+  h.alive.clear();
+  for (const change of [{ updated: closedAt }, { handle: randomUUID() }, { sessionId: 'bad/id' }, { updated: 'unknown' }]) {
+    await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify({ ...other, ...change }));
+    assert.deepEqual((await h.manager.snapshot()).stopped, []);
+  }
+  await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify({ ...other, sessionId: 'next' }));
+  assert.equal((await h.manager.snapshot()).stopped[0]?.sessionId, 'next');
+});
+
 test('a later worker that reused a closed PID can still be recovered', async (t) => {
   const h = await fixture(t);
   const { handle } = await h.manager.spawn(randomUUID());
