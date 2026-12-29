@@ -185,33 +185,42 @@ function cancelAutoSend(message) {
   $('auto-send-edit').hidden = true;
   if (message) notice(message);
 }
+function draftMatches(entry) {
+  return state?.sessionId === entry.sessionId && state?.handle === entry.handle
+    && $('draft').value.trim() === entry.text && !attachments.length;
+}
+function waitToSend(entry, message, delay) {
+  if (entry.shown !== message) {
+    entry.shown = message;
+    notice(message);
+  }
+  entry.timer = setTimeout(() => autoSendTick(entry), delay);
+}
+function sendBlocked() {
+  return modelChanging() || sessionOptions.busy || sessionStarting() || sending || preparingImages;
+}
+function autoSendTick(entry) {
+  if (autoSend !== entry) return;
+  if (!draftMatches(entry)) return cancelAutoSend('Auto-send cancelled. Review the draft, then tap Send.');
+  const left = entry.deadline - Date.now();
+  if (left > 0) return waitToSend(entry, `Sending in ${Math.ceil(left / 1000)} s… Tap Edit to review first.`, Math.min(250, left));
+  if (!sessionReady()) return cancelAutoSend('Not sent: Pi is not connected. Your transcript is in the draft.');
+  if (sendBlocked()) {
+    const action = pendingAction();
+    return waitToSend(entry, `Sending when Pi finishes ${action}… Tap Edit to review first.`, 500);
+  }
+  autoSend = undefined;
+  $('auto-send-edit').hidden = true;
+  void send();
+}
+function pendingAction() {
+  return sessionOptions.busy ? 'compacting' : modelChanging() ? 'changing models' : 'the current step';
+}
 function scheduleAutoSend(text) {
   cancelAutoSend();
-  const entry = { text, sessionId: state.sessionId, handle: state.handle, deadline: Date.now() + autoSendDelay, shown: '' };
-  autoSend = entry;
+  autoSend = { text, sessionId: state.sessionId, handle: state.handle, deadline: Date.now() + autoSendDelay, shown: '' };
   $('auto-send-edit').hidden = false;
-  const show = (text) => { if (entry.shown !== text) { entry.shown = text; notice(text); } };
-  const tick = () => {
-    if (autoSend !== entry) return;
-    // Only ever this conversation and this unedited transcript, never images.
-    if (state?.sessionId !== entry.sessionId || state?.handle !== entry.handle || $('draft').value.trim() !== entry.text || attachments.length) {
-      cancelAutoSend('Auto-send cancelled. Review the draft, then tap Send.');
-      return;
-    }
-    const left = entry.deadline - Date.now();
-    if (left > 0) { show(`Sending in ${Math.ceil(left / 1000)} s… Tap Edit to review first.`); entry.timer = setTimeout(tick, Math.min(250, left)); return; }
-    if (!sessionReady()) { cancelAutoSend('Not sent: Pi is not connected. Your transcript is in the draft.'); return; }
-    // A model change or compaction is short: wait for it rather than drop the message.
-    if (modelChanging() || sessionOptions.busy || sessionStarting() || sending || preparingImages) {
-      show(`Sending when Pi finishes ${sessionOptions.busy ? 'compacting' : modelChanging() ? 'changing models' : 'the current step'}… Tap Edit to review first.`);
-      entry.timer = setTimeout(tick, 500);
-      return;
-    }
-    autoSend = undefined;
-    $('auto-send-edit').hidden = true;
-    void send();
-  };
-  tick();
+  autoSendTick(autoSend);
 }
 
 function notice(text, error = false) {
@@ -258,14 +267,25 @@ const sessionOptions = globalThis.PiVoiceSessionOptions.create({
   changed: controls, refresh: () => poll({ fresh: true }), reloadContext: () => modelPicker.reload(), notify: notice, confirm: ask,
 });
 const folder = (path) => String(path || '').split('/').filter(Boolean).at(-1) || path || '';
+function connectionLabel(working) {
+  if (!state?.handle) return 'Connected · No active conversation';
+  if (sessionOptions.compacting()) return 'Compacting';
+  return working ? 'Working' : 'Ready';
+}
+function sessionTitle() {
+  return state?.title || (state?.sessionName && state.sessionName !== 'Pi session' ? state.sessionName : 'Pi Voice');
+}
 function header() {
   const working = connected && (busyHere() || sending || modelChanging() || sessionOptions.compacting());
   const dot = $('status-dot');
   dot.classList.toggle('ready', connected && !working);
   dot.classList.toggle('working', working);
   dot.classList.toggle('offline', !connected);
-  setText('session-title', state?.title || (state?.sessionName && state.sessionName !== 'Pi session' ? state.sessionName : 'Pi Voice'));
-  if (connected) setText('connection', [!state?.handle ? 'Connected · No active conversation' : sessionOptions.compacting() ? 'Compacting' : working ? 'Working' : 'Ready', folder(state?.cwd)].filter(Boolean).join(' · '));
+  setText('session-title', sessionTitle());
+  if (connected) setText('connection', [connectionLabel(working), folder(state?.cwd)].filter(Boolean).join(' · '));
+  sessionBadge();
+}
+function sessionBadge() {
   const others = sessionState.sessions.filter((item) => item.handle !== currentHandle());
   const fresh = others.some((item) => sessionState.unread.has(item.handle));
   $('sessions-badge').hidden = !others.length;
@@ -282,11 +302,15 @@ function reconnect() {
   notice('Starting Pi and resuming your conversation…');
   window.PiVoiceAndroid.reconnect();
 }
+function piVersion() {
+  if (!state) return '—';
+  return state.piVersion || (state.voiceVersion ? 'Unknown' : 'Restart Pi to show');
+}
 function versions() {
   const page = globalThis.PiVoiceVersion || 'Unknown';
   setText('voice-version', page);
   // Versions describe the connected Pi; backends before 1.8.0 report none.
-  setText('pi-version', state?.piVersion || (!state ? '—' : state.voiceVersion ? 'Unknown' : 'Restart Pi to show'));
+  setText('pi-version', piVersion());
   const backend = state?.voiceVersion;
   $('version-hint').hidden = !state || backend === page;
   if (state && backend !== page) setText('version-hint', `This Pi still runs ${backend ? `the Pi Voice ${backend}` : 'an older Pi Voice'} backend. Restart Pi after its current task to finish updating.`);
@@ -297,69 +321,101 @@ function controls() {
   sessionOptions.sync();
   const starting = sessionStarting() || Boolean(sessionState.spawnRequest) || sessionState.switchPending;
   const switching = starting || modelChanging();
-  // Compaction pauses sending, not typing, recording or attaching.
-  const compacting = sessionOptions.busy;
-  $('new-session').disabled = !connected || switching || compacting || sending || listening || preparingImages;
+  const locked = switching || sending || preparingImages;
+  const editingLocked = locked || listening;
+  sessionControls(starting, editingLocked);
+  draftControls(editingLocked);
+  modelControls();
+  header();
+  versions();
+  reconnectControls();
+  microphoneControls(locked);
+  activityControls();
+  renderLatest(state?.messages || []);
+  readingControls();
+  terminalControls();
+}
+function sessionControls(starting, editingLocked) {
+  $('new-session').disabled = !connected || editingLocked || sessionOptions.busy;
+  $('stop-host-section').hidden = !connected || sessionState.sessions.some((item) => item.managed);
   $('sessions-new').disabled = $('new-session').disabled;
   $('new-session').classList.toggle('busy', starting);
   setText('new-session-label', starting ? 'Starting…' : 'New');
+}
+
+function draftControls(editingLocked) {
   const hasDraft = Boolean($('draft').value.trim() || attachments.length);
   $('prompt-box').classList.toggle('has-draft', hasDraft);
   $('prompt-box').classList.toggle('listening', listening);
   $('clear').hidden = !hasDraft || listening;
-  $('listening').classList.toggle('subtle', !listening);
+  $('clear').disabled = editingLocked;
+  $('draft').readOnly = editingLocked;
+  $('draft').placeholder = listening ? 'Listening…' : 'Ask Pi anything…';
+  attachmentControls(editingLocked, hasDraft);
+}
+function attachmentControls(editingLocked, hasDraft) {
+  // Compaction pauses sending, not typing, recording or attaching.
+  const disabled = editingLocked || !sessionReady();
+  const unsupported = attachments.length > 0 && state?.modelSupportsImages === false;
+  $('send').disabled = disabled || sessionOptions.busy || unsupported || !hasDraft;
+  $('attach').disabled = disabled;
+  $('image-input').disabled = disabled;
+  for (const button of attachmentButtons) button.disabled = editingLocked;
+}
+function modelControls() {
   $('open-model').hidden = listening || !sessionReady();
   const chip = sessionOptions.label();
   setText('model-chip-label', chip.name);
   setText('model-chip-level', chip.level);
   $('model-chip-level').hidden = !chip.level;
   $('open-model').setAttribute('aria-label', `Model: ${chip.name}${chip.levelName ? `, thinking level ${chip.levelName}` : ''}`);
-  $('listening').classList.toggle('live', listening);
-  header();
-  versions();
+}
+
+function reconnectControls() {
   $('reconnect').hidden = !offline || !canReconnect();
   $('restore-banner').hidden = (!connected && !sessionState.notificationTarget) || !sessionState.stopped.length;
   setText('restore-label', `${sessionState.stopped.length} earlier session${sessionState.stopped.length === 1 ? '' : 's'} stopped · Restore`);
-  $('send').disabled = switching || compacting || !sessionReady() || sending || listening || preparingImages || (attachments.length > 0 && state?.modelSupportsImages === false) || (!$('draft').value.trim() && !attachments.length);
-  $('attach').disabled = switching || !sessionReady() || sending || listening || preparingImages;
-  $('image-input').disabled = $('attach').disabled;
-  for (const button of attachmentButtons) button.disabled = switching || sending || listening || preparingImages;
-  $('microphone').disabled = switching || sending || preparingImages || (!sessionReady() && !listening);
-  $('clear').disabled = switching || sending || listening || preparingImages;
+}
+
+function microphoneControls(locked) {
+  $('listening').classList.toggle('subtle', !listening);
+  $('listening').classList.toggle('live', listening);
+  const mic = $('microphone');
+  mic.disabled = locked || (!sessionReady() && !listening);
   speechEngines.lock(listening);
   $('language').disabled = listening;
-  $('draft').readOnly = switching || listening || sending || preparingImages;
-  $('microphone').setAttribute('aria-pressed', String(listening));
-  $('microphone-label').textContent = listening ? 'Stop listening' : 'Speak';
-  $('microphone').setAttribute('aria-label', listening ? 'Stop listening' : 'Speak');
-  $('microphone').title = listening ? 'Stop listening' : 'Speak';
-  $('draft').placeholder = listening ? 'Listening…' : 'Ask Pi anything…';
-  $('microphone').classList.toggle('active', listening);
+  const label = listening ? 'Stop listening' : 'Speak';
+  mic.setAttribute('aria-pressed', String(listening));
+  $('microphone-label').textContent = label;
+  mic.setAttribute('aria-label', label);
+  mic.title = label;
+  mic.classList.toggle('active', listening);
   if (!listening) setText('listening', speechHint());
-  const working = Boolean(connected && (state?.busy || state?.pending || sending || optimisticQuestion || sessionOptions.compacting()));
+}
+function activityControls() {
+  const working = Boolean(connected && (busyHere() || sending || sessionOptions.compacting()));
   $('thinking').hidden = !working;
   setText('thinking-label', activityLabel());
   $('thinking').classList.toggle('waiting', Boolean(state?.activity?.prompt) && !sending);
   $('thinking').classList.toggle('clickable', true);
   $('open-activity').hidden = !sessionReady();
-  $('stop-host-section').hidden = !connected || sessionState.sessions.some((item) => item.managed);
-  $('latest-answer').setAttribute('aria-busy', String(Boolean(working)));
+  $('latest-answer').setAttribute('aria-busy', String(working));
   $('abort').hidden = !working;
   $('abort').disabled = !working || sending;
-  renderLatest(state?.messages || []);
-  readingControls();
-  terminalControls();
 }
 function activityLabel() {
   if (sending) return 'Sending…';
   if (sessionOptions.compacting()) return 'Compacting the conversation…';
-  const now = state?.activity;
-  if (now?.prompt) return `Waiting for you in Termux${now.prompt.title ? `: ${now.prompt.title}` : ''}`;
+  const { prompt, step } = state?.activity || {};
+  if (prompt) return `Waiting for you in Termux${prompt.title ? `: ${prompt.title}` : ''}`;
   if (state?.pending) return 'Follow-up queued';
-  const step = now?.step;
-  if (step?.kind === 'tool') return [step.name, step.summary].filter(Boolean).join(' · ');
-  if (step?.kind === 'thinking') return 'Thinking…';
-  if (step?.kind === 'text') return 'Writing the reply…';
+  return stepLabel(step);
+}
+function stepLabel(step) {
+  const kind = step?.kind;
+  if (kind === 'tool') return [step.name, step.summary].filter(Boolean).join(' · ');
+  if (kind === 'thinking') return 'Thinking…';
+  if (kind === 'text') return 'Writing the reply…';
   return 'Pi is thinking…';
 }
 const terminalSession = () => {
@@ -405,6 +461,10 @@ function stepElement(step) {
     renderActivity();
   });
   item.append(row);
+  appendStepDetails(item, step, open);
+  return item;
+}
+function appendStepDetails(item, step, open) {
   // Finished steps stay one line until tapped; running or failed ones show output.
   if (step.kind === 'tool' && step.output && (open || step.status !== 'done')) {
     const output = document.createElement('pre');
@@ -418,7 +478,6 @@ function stepElement(step) {
     text.textContent = step.text;
     item.append(text);
   }
-  return item;
 }
 function emptyActivity(text) {
   const empty = document.createElement('p');
@@ -437,27 +496,30 @@ function renderActivity() {
   if (following) body.scrollTop = body.scrollHeight;
   terminalControls();
 }
+function terminalHint(bridge, session) {
+  if (!bridge) return 'Open this page in the Pi Voice app to switch to Pi’s terminal.';
+  if (typeof bridge.openTerminal !== 'function') return 'Update the Pi Voice app to open Pi’s terminal from here.';
+  if (session) return 'Opens this Pi’s live terminal in Termux. To leave it running, press Ctrl+B then D. Ctrl+C or Ctrl+D would stop Pi.';
+  if (!state?.voiceVersion) return 'Restart Pi after its current task to identify this session’s terminal.';
+  return 'The app could not identify this session’s terminal. It will keep checking; you can also open Termux manually.';
+}
+function terminalReady(bridge, session) {
+  return connected && !sessionState.switchPending && session && typeof bridge?.openTerminal === 'function';
+}
 function terminalControls() {
   const session = terminalSession();
   const bridge = window.PiVoiceAndroid;
-  const capable = typeof bridge?.openTerminal === 'function';
-  let hint;
-  if (bridge && !capable) hint = 'Update the Pi Voice app to open Pi’s terminal from here.';
-  else if (bridge && session) hint = 'Opens this Pi’s live terminal in Termux. To leave it running, press Ctrl+B then D. Ctrl+C or Ctrl+D would stop Pi.';
-  else if (bridge && !state?.voiceVersion) hint = 'Restart Pi after its current task to identify this session’s terminal.';
-  else if (bridge) hint = 'The app could not identify this session’s terminal. It will keep checking; you can also open Termux manually.';
-  else hint = 'Open this page in the Pi Voice app to switch to Pi’s terminal.';
   $('open-terminal').hidden = !bridge;
-  $('open-terminal').disabled = !connected || sessionState.switchPending || !session || !capable;
-  setText('terminal-hint', hint);
+  $('open-terminal').disabled = !terminalReady(bridge, session);
+  setText('terminal-hint', terminalHint(bridge, session));
 }
 async function openTerminal() {
   const session = terminalSession();
   const bridge = window.PiVoiceAndroid;
-  if (connected && !sessionState.switchPending && session && typeof bridge?.openTerminal === 'function') {
+  if (terminalReady(bridge, session)) {
     if (storage.get('terminal-warned') !== 'true') {
       if (!await ask({ title: 'Open Pi’s terminal?', message: 'Termux will show Pi’s live terminal. Keys go straight to Pi: Ctrl+C or Ctrl+D would stop it. Press Ctrl+B then D to leave it running.', confirm: 'Open terminal' })) return;
-      if (terminalSession() !== session || !connected || sessionState.switchPending) return;
+      if (terminalSession() !== session || !terminalReady(bridge, session)) return;
       storage.set('terminal-warned', 'true');
     }
     cancelRecording();
@@ -489,7 +551,7 @@ async function pollActivity() {
   }
 }
 function readingTarget() {
-  if (!state || state.busy || state.pending || sending || optimisticQuestion || sessionStarting()) return;
+  if (!state || busyHere() || sending || sessionStarting()) return;
   const { question, answer } = latestExchange(state.messages || []);
   if (!answer?.text?.trim()) return;
   return { text: answer.text, key: JSON.stringify([state.sessionId, question, answer]) };
@@ -498,13 +560,17 @@ function readingControls() {
   const target = readingTarget();
   if (playback.active && (!target || target.key !== readingSourceKey || listening)) playback.stop();
   if (!playback.active) readingSourceKey = undefined;
-  $('read-aloud').hidden = !target && !playback.active;
-  $('read-aloud').disabled = !playback.supported || listening || (!target && !playback.active);
-  $('read-aloud').setAttribute('aria-pressed', String(playback.active));
-  $('read-aloud').setAttribute('aria-label', playback.active ? 'Stop reading Pi’s reply' : 'Read Pi’s latest reply aloud');
-  $('read-aloud').title = playback.active ? 'Stop reading' : 'Read aloud';
-  $('read-aloud').classList.toggle('active', playback.active);
-  setText('read-label', playback.active ? 'Stop reading' : 'Read aloud');
+  setReadingButton(playback.active, !target && !playback.active);
+}
+function setReadingButton(active, hidden) {
+  $('read-aloud').hidden = hidden;
+  $('read-aloud').disabled = !playback.supported || listening || hidden;
+  $('read-aloud').setAttribute('aria-pressed', String(active));
+  $('read-aloud').setAttribute('aria-label', active ? 'Stop reading Pi’s reply' : 'Read Pi’s latest reply aloud');
+  const label = active ? 'Stop reading' : 'Read aloud';
+  $('read-aloud').title = label;
+  $('read-aloud').classList.toggle('active', active);
+  setText('read-label', label);
 }
 function readReply() {
   if (playback.active) { playback.stop(); return; }
@@ -1068,9 +1134,10 @@ function showPull(distance, settle = false) {
   indicator.classList.toggle('settle', settle);
   indicator.classList.toggle('ready', distance >= pullThreshold);
   // CSSOM, not a style attribute: the page's CSP blocks inline styles.
-  indicator.style?.setProperty('--pull', `${distance}px`);
-  indicator.style?.setProperty('--pull-opacity', String(Math.min(1, distance / pullThreshold)));
-  indicator.style?.setProperty('--pull-turn', `${distance * 4}deg`);
+  if (!indicator.style) return;
+  indicator.style.setProperty('--pull', `${distance}px`);
+  indicator.style.setProperty('--pull-opacity', String(Math.min(1, distance / pullThreshold)));
+  indicator.style.setProperty('--pull-turn', `${distance * 4}deg`);
 }
 async function refresh() {
   if (refreshing) return;

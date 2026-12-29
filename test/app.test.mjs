@@ -4,7 +4,22 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { randomUUID } from 'node:crypto';
 
+import { browserSources } from '../build.mjs';
+
 const source = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+// Normal tests execute the shipped bundle. Under coverage, give V8 each
+// authored script's URL so it attributes lines and branches to src/.
+async function appScripts() {
+  if (!process.env.NODE_V8_COVERAGE) return [new vm.Script(source)];
+  const scripts = await Promise.all(browserSources.map(async (url) => ({
+    filename: url.href, code: await readFile(url, 'utf8'),
+  })));
+  const suffix = scripts.map(({ code }) => code).join('\n;\n').trimEnd();
+  assert.ok(source.trimEnd().endsWith(suffix), 'Rebuild public/app.js before collecting coverage');
+  const prefix = source.slice(0, source.trimEnd().length - suffix.length);
+  return [new vm.Script(prefix), ...scripts.map(({ code, filename }) => new vm.Script(code, { filename }))];
+}
+const scripts = await appScripts();
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 class Element {
   constructor() {
@@ -168,7 +183,7 @@ async function setup({ auto = false, autoSend = false, engines, speech = true, a
     confirmations.push([elements.get('confirm-title').textContent, ...paragraphs].join('\n\n'));
     queueMicrotask(() => elements.get(answers.confirmed ? 'confirm-accept' : 'confirm-cancel').click());
   };
-  vm.runInContext(source, context);
+  for (const script of scripts) script.runInContext(context);
   await flush();
   return { answers, elements, prompts, instances, nativeCalls, feedback, state, models, sessions, stopped, tones, context, document, values, network, requests, confirmations, imageProcessing, utterances, synthesis, el: (id) => elements.get(id) };
 }
@@ -2497,4 +2512,36 @@ test('failed replies retain partial output, show retry activity and do not play 
   h.state.messages.at(-1).stopReason = 'aborted';
   await vm.runInContext('poll()', h.context);
   assert.match(h.el('latest-answer').innerHTML, /task was stopped/);
+});
+
+test('audio unlock retries a denied context and resumes a suspended one on the next tap', async () => {
+  const h = await setup();
+  const tap = h.document.listeners.pointerdown;
+  const { window } = h.context;
+  window.AudioContext = class { constructor() { throw new Error('not allowed'); } };
+  tap();
+  let resumed = 0;
+  window.AudioContext = undefined;
+  window.webkitAudioContext = class {
+    state = 'suspended';
+    async resume() { resumed++; this.state = 'running'; }
+  };
+  tap();
+  tap();
+  assert.equal(resumed, 1);
+});
+
+test('native recording releases the microphone after a failed start and rejects overlap', async () => {
+  const h = await setup({ native: true });
+  const bridge = h.context.window.PiVoiceAndroid;
+  const start = bridge.startSpeech;
+  bridge.startSpeech = () => { throw new Error('unavailable'); };
+  h.el('microphone').click();
+  await flush();
+  assert.match(h.el('notice').textContent, /unavailable/);
+  bridge.startSpeech = start;
+  h.el('microphone').click();
+  await flush();
+  assert.equal(h.nativeCalls.at(-1).method, 'start');
+  assert.throws(() => new h.context.PiVoiceNativeRecognition().start(), /Another recording/);
 });
