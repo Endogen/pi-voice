@@ -994,10 +994,24 @@ function appendSpeech(base, text) {
 function cancelRecording() {
   if (!listening) return;
   cancelSpeech = true;
-  recognition?.abort();
+  if (recognition) abortRecognition(recognition);
   // Closing this response cancels only its own server-side recognizer. A
   // session-global cancel could accidentally stop another tab's recording.
   listenRequest?.abort();
+}
+function abortRecognition({ engine, recording }) {
+  // An interrupted service may never deliver its end event.
+  finishRecording(recording);
+  try { engine.abort(); } catch {}
+}
+function stopRecognition(current) {
+  try { current.engine.stop(); }
+  catch {
+    if (current.recording.finished) return;
+    current.recording.error = true;
+    abortRecognition(current);
+    notice('Could not stop speech. Review your draft before sending.', true);
+  }
 }
 function acceptTranscript(recording) {
   $('draft').value = appendSpeech(recording.base, recording.transcript);
@@ -1047,16 +1061,9 @@ function speechError(recording, event) {
   notice(hints[event.error] || `Speech error: ${event.error}. Try the Termux:API engine.`, true);
 }
 
-function browserSpeech(recording) {
-  if (!SpeechRecognition) {
-    recording.error = true;
-    notice('Speech recognition is unavailable. Use the Termux:API engine in Settings or your keyboard’s microphone.', true);
-    finishRecording(recording);
-    return;
-  }
+function createRecognition(recording) {
   const engine = new SpeechRecognition();
   engine.service = speechEngines.service;
-  recognition = engine;
   engine.lang = $('language').value.trim() || 'en-US';
   engine.continuous = false;
   engine.interimResults = true;
@@ -1064,7 +1071,20 @@ function browserSpeech(recording) {
   engine.onresult = (event) => speechResult(recording, event);
   engine.onerror = (event) => speechError(recording, event);
   engine.onend = () => finishRecording(recording);
-  try { engine.start(); } catch (err) {
+  return engine;
+}
+
+function browserSpeech(recording) {
+  if (!SpeechRecognition) {
+    recording.error = true;
+    notice('Speech recognition is unavailable. Use the Termux:API engine in Settings or your keyboard’s microphone.', true);
+    finishRecording(recording);
+    return;
+  }
+  try {
+    recognition = { engine: createRecognition(recording), recording };
+    recognition.engine.start();
+  } catch (err) {
     recording.error = true;
     notice(`Could not start speech: ${err.message}`, true);
     finishRecording(recording);
@@ -1084,7 +1104,7 @@ async function termuxRecording(recording) {
 
 async function startSpeech() {
   if (listening) {
-    if (recognition) recognition.stop();
+    if (recognition) stopRecognition(recognition);
     else cancelRecording();
     return;
   }

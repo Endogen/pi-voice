@@ -17,7 +17,11 @@
       catch (error) { active = undefined; throw error; }
     }
     stop() { if (active === this) bridge.stopSpeech(this.id); }
-    abort() { if (active === this) bridge.abortSpeech(this.id); }
+    abort() {
+      if (active !== this) return;
+      active = undefined;
+      bridge.abortSpeech(this.id);
+    }
   }
   window.__piVoiceNativeSpeech = (id, kind, text) => {
     const current = active;

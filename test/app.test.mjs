@@ -2652,3 +2652,70 @@ test('a stale notification leaves the host connected and allows starting a new s
   const spawn = h.requests.find((r) => r.path === '/api/session/spawn');
   assert.equal(spawn.handle, undefined);
 });
+
+test('speech setup failure unlocks the draft and allows retry', async () => {
+  const h = await setup();
+  const prototype = h.context.window.SpeechRecognition.prototype;
+  Object.defineProperty(prototype, 'lang', { configurable: true, set() { throw new Error('Language unavailable'); } });
+  h.el('draft').value = 'Keep draft';
+  await vm.runInContext('startSpeech()', h.context);
+  assert.match(h.el('notice').textContent, /Could not start speech/);
+  assert.equal(h.el('draft').readOnly, false);
+  assert.equal(h.el('draft').value, 'Keep draft');
+  delete prototype.lang;
+  h.el('microphone').click();
+  h.instances[1].onresult(result('Retry'));
+  h.instances[1].onend();
+  assert.equal(h.el('draft').value, 'Keep draft\nRetry');
+});
+
+test('failed speech stop releases the microphone and ignores late transcripts', async () => {
+  const h = await setup({ autoSend: true });
+  h.el('microphone').click();
+  const first = h.instances[0];
+  first.onresult(result('Unsent words'));
+  first.stop = () => { throw new Error('Service lost'); };
+  await vm.runInContext('startSpeech()', h.context);
+  assert.equal(h.el('draft').readOnly, false);
+  assert.match(h.el('notice').textContent, /Could not stop speech/);
+  first.onresult(result('Late words'));
+  first.onend();
+  await autoSendDue(h);
+  assert.equal(h.el('draft').value, 'Unsent words');
+  assert.equal(h.prompts.length, 0);
+  h.el('microphone').click();
+  assert.equal(h.instances.length, 2);
+});
+
+test('failed native speech cancellation cannot lock out the next recording', async () => {
+  const h = await setup({ native: true, autoSend: true });
+  h.el('microphone').click();
+  const id = h.nativeCalls[0].id;
+  h.context.window.PiVoiceAndroid.abortSpeech = () => { throw new Error('Service lost'); };
+  h.document.hidden = true;
+  h.document.listeners.visibilitychange();
+  assert.equal(h.el('draft').readOnly, false);
+  h.document.hidden = false;
+  h.el('microphone').click();
+  const next = h.nativeCalls.at(-1);
+  assert.equal(next.method, 'start');
+  assert.notEqual(next.id, id);
+  h.context.window.__piVoiceNativeSpeech(id, 'result', 'Late words');
+  h.context.window.__piVoiceNativeSpeech(id, 'end', '');
+  assert.equal(h.el('draft').value, '');
+  assert.equal(h.el('microphone').attributes['aria-pressed'], 'true');
+});
+
+test('Read aloud recovers if the speech engine fails between chunks', async () => {
+  const h = await setup({ playback: true });
+  await completedReply(h, 'word '.repeat(130));
+  h.el('read-aloud').click();
+  const speak = h.synthesis.speak;
+  h.synthesis.speak = () => { throw new Error('Service lost'); };
+  h.utterances[0].onend();
+  assert.match(h.el('notice').textContent, /Could not read/);
+  assert.equal(h.el('read-aloud').attributes['aria-pressed'], 'false');
+  h.synthesis.speak = speak;
+  h.el('read-aloud').click();
+  assert.equal(h.utterances.length, 2);
+});

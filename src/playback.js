@@ -35,6 +35,9 @@ globalThis.PiVoicePlayback = (() => {
       onState();
     }
     function fail(code) { stop(); onError(String(code || 'unavailable')); }
+    function attempt(run, action) {
+      try { action(); } catch { if (active === run) fail('unavailable'); }
+    }
     function arm(run, milliseconds) {
       clearTimer();
       timer = setTimeout(() => { if (active === run) fail('unavailable'); }, milliseconds);
@@ -62,7 +65,7 @@ globalThis.PiVoicePlayback = (() => {
       const run = { id: crypto.randomUUID() };
       active = run;
       onState();
-      try {
+      attempt(run, () => {
         if (native) {
           arm(run, 20000);
           // Newer apps can use a text-to-speech engine chosen in Settings.
@@ -79,7 +82,7 @@ globalThis.PiVoicePlayback = (() => {
             utterance.onend = () => {
               if (active !== run || run.utterance !== utterance) return;
               run.utterance = undefined; // Ignore duplicate/late end callbacks.
-              if (index < parts.length) next(); else finish(run);
+              if (index < parts.length) attempt(run, next); else finish(run);
             };
             utterance.onerror = (event) => {
               if (active === run && run.utterance === utterance) fail(event.error);
@@ -92,7 +95,7 @@ globalThis.PiVoicePlayback = (() => {
           synthesis.resume?.(); // A previously interrupted engine may remain paused.
           next();
         }
-      } catch { if (active === run) fail('unavailable'); }
+      });
     }
     return Object.freeze({ supported, needsUpgrade: Boolean(bridge && !native), get active() { return Boolean(active); }, speak, stop });
   }
