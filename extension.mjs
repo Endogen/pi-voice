@@ -186,7 +186,7 @@ class VoiceExtension {
     Object.assign(this, { pi, wakeLock, wakeSettings, getTerminal, alert });
     this.identify(process.env.PI_VOICE_INSTANCE_ID);
     this.models = createModelSelection({ pi, getContext: () => this.context,
-      blocked: () => this.closing || this.compacting() || this.newSessionAction?.status === 'starting' });
+      blocked: () => this.changingSession() || this.compacting() });
     void detectVersions().then((found) => { this.versions = found; }, () => {});
   }
 
@@ -194,6 +194,8 @@ class VoiceExtension {
     this.instanceId = validId(id) ? id : randomUUID();
     this.handle = this.managedId || `external-${process.pid}-${this.instanceId}`;
   }
+
+  changingSession() { return this.closing || this.newSessionAction?.status === 'starting'; }
 
   compacting() { return this.compaction?.status === 'running'; }
 
@@ -241,7 +243,7 @@ class VoiceExtension {
   checkCompaction() {
     if (typeof this.context.compact !== 'function') throw fail(501, 'Compaction is unavailable. Restart Pi after updating.');
     if (this.compacting()) throw fail(409, 'Pi is already compacting this conversation.');
-    if (this.closing || this.models.switching || this.newSessionAction?.status === 'starting' || busy(this.context)) {
+    if (this.changingSession() || this.models.switching || busy(this.context)) {
       throw fail(409, 'Finish or stop the current task before compacting.');
     }
   }

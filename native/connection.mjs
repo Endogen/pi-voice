@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { probeSignal } from '../discovery.mjs';
 import { stateDir, protocolVersion, validId } from '../config.mjs';
 
 function hostRecord(endpoint, token) {
@@ -23,7 +24,7 @@ export async function discoverHost(directory = stateDir, { signal } = {}) {
     const origin = new URL(endpoint.origin);
     if (!origin.port || Number(origin.port) > 65535) return;
     const response = await fetch(`${origin.origin}/api/health`, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error',
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1500)]) : AbortSignal.timeout(1500) });
+      signal: probeSignal(signal) });
     if (!response.ok) return;
     const state = await response.json();
     if (!sameHost(state, endpoint)) return;

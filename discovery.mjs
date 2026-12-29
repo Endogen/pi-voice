@@ -21,6 +21,7 @@ export async function readEndpoint(directory, pid) {
 const text = (value, max = 160) => typeof value === 'string' ? value.slice(0, max) : '';
 
 function connection(endpoint, state) {
+  if (endpoint.instanceId && state.instanceId !== endpoint.instanceId) return;
   if (state.pid !== endpoint.pid || typeof state.sessionId !== 'string' || !state.sessionId) return;
   return {
     pid: state.pid, handle: text(state.handle, 80), instanceId: text(state.instanceId, 80), protocolVersion: state.protocolVersion, managed: state.managed === true, terminal: state.terminal, sessionId: state.sessionId, cwd: text(state.cwd, 4096), url: `${endpoint.origin}/#${endpoint.token}`,
@@ -28,6 +29,11 @@ function connection(endpoint, state) {
     busy: Boolean(state.busy), pending: Boolean(state.pending),
     replyId: state.replyId === null ? null : text(state.replyId) || undefined,
   };
+}
+
+export function probeSignal(signal) {
+  const timeout = AbortSignal.timeout(1500);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 async function probe(directory, name, signal) {
@@ -38,11 +44,10 @@ async function probe(directory, name, signal) {
     // summary=1 skips message history; older bridges ignore it and still work.
     const response = await fetch(`${endpoint.origin}/api/state?summary=1`, {
       headers: { Authorization: `Bearer ${endpoint.token}` }, redirect: 'error',
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1500)]) : AbortSignal.timeout(1500),
+      signal: probeSignal(signal),
     });
     if (!response.ok) return;
     const state = await response.json();
-    if (endpoint.instanceId && state.instanceId !== endpoint.instanceId) return;
     return connection(endpoint, state);
   } catch {
     // A cancelled scan is incomplete: never return a partial list that might

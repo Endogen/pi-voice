@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, writeFile, rm, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile, rm, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { discoverHost, waitForConnection } from '../native/connection.mjs';
@@ -185,4 +185,44 @@ test('native Android contract has fixed commands, non-exported result receiver a
   assert.doesNotMatch(manifest, /android.intent.action.VIEW|BROWSABLE|sharedUserId/);
   assert.match(script, /app-launch.lock/);
   assert.match(script, /flock" -n -E 0/);
+});
+
+test('native host reuses a running host and closes cleanly on cancellation', async (t) => {
+  const { runNativeHost } = await import('../native/host.mjs');
+  const { openRegistry } = await import('../host/registry.mjs');
+  const directory = await mkdtemp(join(tmpdir(), 'pi-voice-service-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const registry = await openRegistry(directory);
+  registry.data.initialized = true;
+  await registry.save();
+  const controller = new AbortController();
+  const running = runNativeHost({ directory, port: 0, signal: controller.signal });
+  try {
+    await waitForConnection({ directory, interval: 20, timeout: 5000 });
+    assert.deepEqual(await runNativeHost({ directory }), { reused: true });
+  } finally { controller.abort(); }
+  assert.deepEqual(await running, { reused: false });
+  await assert.rejects(access(join(directory, 'host-endpoint.json')), { code: 'ENOENT' });
+});
+
+test('native setup inspects by default, backs up once on enable, and reloads settings', async (t) => {
+  const { setupNative } = await import('../native/setup.mjs');
+  const home = await mkdtemp(join(tmpdir(), 'pi-voice-settings-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const calls = [];
+  const options = { home, prefix: home, exec: async (tool) => calls.push(tool), log() {} };
+  const path = join(home, '.termux/termux.properties');
+  await assert.rejects(setupNative(['--other'], options), /Usage/);
+  await setupNative([], options);
+  await assert.rejects(access(path), { code: 'ENOENT' });
+  await mkdir(join(home, '.termux'));
+  const original = 'allow-external-apps=false\n';
+  await writeFile(path, original);
+  await setupNative(['--enable'], options);
+  await setupNative(['--enable'], options);
+  assert.equal(await readFile(path, 'utf8'), 'allow-external-apps=true\n');
+  const backups = (await readdir(join(home, '.termux'))).filter((file) => file.includes('.before-'));
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(join(home, '.termux', backups[0]), 'utf8'), original);
+  assert.deepEqual(calls, Array(2).fill(join(home, 'bin/termux-reload-settings')));
 });
