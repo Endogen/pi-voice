@@ -17,12 +17,21 @@ export function createWorkerClient(directory, token) {
 
 async function request(endpoint, headers, entry, path, body) {
   const { origin } = await endpoint(entry);
-  const response = await fetch(`${origin}/api/${path}`, { method: body ? 'POST' : 'GET', redirect: 'error',
+  const options = { method: body ? 'POST' : 'GET', redirect: 'error',
     headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) });
-  const value = await response.json();
+    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) };
+  const { response, value } = await readWorkerReply(`${origin}/api/${path}`, options);
   if (!response.ok) throw fail(response.status, value.error || 'Pi request failed.');
   return value;
+}
+
+async function readWorkerReply(url, options) {
+  try {
+    const response = await fetch(url, options);
+    const value = await response.json();
+    if (value && typeof value === 'object' && !Array.isArray(value)) return { response, value };
+  } catch { /* The worker may have disappeared after discovery. */ }
+  throw fail(502, 'Pi stopped responding. Check the session before retrying.');
 }
 
 async function forward(endpoint, outgoing, entry, req, res) {

@@ -26,21 +26,26 @@ test('failed record serialization preserves the durable record and removes its t
   assert.deepEqual(await readdir(root), ['state.json']);
 });
 
-test('a request cancelled while waiting for a worker is never forwarded afterward', async (t) => {
+async function testWorker(t, handle) {
   const root = await directory(t);
-  let forwarded = 0;
-  const worker = http.createServer((_req, res) => { forwarded++; res.end(); });
+  const worker = http.createServer(handle);
   await new Promise((resolve) => worker.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => { worker.close(resolve); worker.closeAllConnections(); }));
   const token = 'a'.repeat(64);
   const entry = { pid: 123, instanceId: 'instance-test' };
   await atomicJSON(join(root, 'endpoints', '123.json'), { ...entry, token, origin: `http://127.0.0.1:${worker.address().port}` });
+  return { client: createWorkerClient(root, token), entry };
+}
+
+test('a request cancelled while waiting for a worker is never forwarded afterward', async (t) => {
+  let forwarded = 0;
+  const { client, entry } = await testWorker(t, (_req, res) => { forwarded++; res.end(); });
   const req = new PassThrough();
   Object.assign(req, { url: '/api/listen', method: 'POST', headers: {}, aborted: true });
   req.end();
   const res = new PassThrough(); res.writeHead = () => {};
   const closed = once(res, 'close'); res.destroy(); await closed;
-  await createWorkerClient(root, token).forward(entry, req, res);
+  await client.forward(entry, req, res);
   assert.equal(forwarded, 0, 'A cancelled recording must not activate the microphone later');
 });
 
@@ -99,4 +104,20 @@ printf '%s\\n' "$@" >> "$LOG"
   assert.equal(args.filter((arg) => arg === 'new-session').length, 1);
   assert.deepEqual(args.slice(-9), ['-e', 'PI_VOICE_MANAGED_ID=managed', '-e', 'PI_VOICE_INSTANCE_ID=instance',
     '-e', 'PI_CODING_AGENT_DIR=/my agent', '/pi', '--session', entry.sessionFile]);
+});
+
+test('a lost worker response is distinguishable from a host failure or a rejected command', async (t) => {
+  const { client, entry } = await testWorker(t, (req, res) => {
+    if (req.url === '/api/empty') return res.end('null');
+    if (req.url === '/api/list') return res.end('[]');
+    if (req.url === '/api/text') return res.end('"unexpected"');
+    if (req.url === '/api/state') return res.destroy();
+    if (req.url === '/api/partial') return res.end('{"text":"private reply');
+    res.writeHead(409);
+    res.end(JSON.stringify({ error: 'Conversation changed' }));
+  });
+  await assert.rejects(client.request(entry, 'session/close', {}), { status: 409, message: 'Conversation changed' });
+  for (const path of ['state', 'partial', 'empty', 'list', 'text']) {
+    await assert.rejects(client.request(entry, path), { status: 502, message: /^Pi stopped responding\./ });
+  }
 });
