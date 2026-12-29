@@ -62,6 +62,8 @@ npm run setup
 
 **2. Get the app.** Either download `pi-voice.apk` and `pi-voice.apk.sha256` from [Releases](https://github.com/Endogen/pi-voice/releases) into `~/pi-voice/native/out/` and check them with `sha256sum -c pi-voice.apk.sha256` in that folder, or [build it yourself](native/README.md#build-on-termux) with `npm run build:native`.
 
+If you already have Pi Voice 3.1.0 or earlier, read [Updating](#updating) before installing.
+
 **3. Install and allow it:**
 
 ```sh
@@ -191,6 +193,8 @@ A disappearing “Thinking” indicator does not prove the process was killed: a
 
 ## Updating
 
+> **Pi Voice 3.1.1 uses a new Android signing key.** If you installed a GitHub release through 3.1.0, [Android requires a one-time reinstall](https://developer.android.com/google/play/app-updates). Finish current tasks, save any unsent drafts and note your settings. Download and verify the new APK before you **uninstall only Pi Voice**. **Keep Termux installed** to retain your Pi files and saved conversations. Reinstalling clears Pi Voice preferences and permissions. Grant **Run commands in Termux** again, then check your voice and notification settings.
+
 ```sh
 cd ~/pi-voice
 git pull --ff-only
@@ -199,7 +203,7 @@ npm run setup
 
 - **Interface changes** apply when you reopen the app.
 - **Backend changes** need a host restart and a restart of Pi workers whose extension changed. Finish their tasks, close managed sessions, choose **Sessions → Stop Pi Voice service**, then Reconnect. For external Pis, quit/restart them in their original terminals. Settings shows each worker's version.
-- **Upgrading from 2.x to 3.x:** update both the checkout and APK. Older running Pis appear as incompatible and are never taken over or killed. Finish their tasks and restart them; saved recovery records are imported. The first move to the independent host changes the WebView origin. The updated APK preserves known settings when the old page is still available and defers switching while it has an unsent draft or images. If that old page was already destroyed, browser-only settings cannot be recovered automatically; check Settings after updating. Native notification preferences remain in app storage. Older APKs do not understand the new notification targets.
+- **Upgrading from 2.x to 3.x** requires updating both the checkout and APK. Older running Pis appear as incompatible. Finish their tasks and restart them to import saved recovery records. Only same-key upgrades can migrate existing app preferences.
 - **App updates:** download or build the new APK, then run `npm run native:install`. Updates must be signed with the same key as the installed app; see [native/README.md](native/README.md#build-on-termux).
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.

@@ -2,6 +2,8 @@
 
 ## 3.1.1 — Pi Voice app 3.1.1 (versionCode 10)
 
+**3.1.1 uses a new signing key.** If you installed a previous GitHub release, save drafts and note settings, verify the new download, then uninstall only Pi Voice and install 3.1.1. Keep Termux installed to retain saved Pi conversations. Reinstalling clears Pi Voice preferences and permissions.
+
 - **Session recovery.** If you switch conversations in Termux and Pi stops before the next refresh, Restore can pick up the newer save. A pending Close for the previous conversation no longer hides it. Closing the selected session shows the next available one on the first refresh.
 - **Drafts and voice input.** Opening a dialog, starting or restoring a session, closing the current session or changing providers cancels a pending auto-send. Retrying an unchanged draft after a lost acknowledgement keeps its message ID, even after checking another session.
 - **Reply alerts and playback.** Background sessions announce completed replies once, including short tasks between refreshes. Tapping an Android notification keeps it available until the matching conversation opens. Read aloud skips interrupted replies and stops when the worker or conversation changes.

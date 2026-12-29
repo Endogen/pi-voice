@@ -17,6 +17,8 @@ The chat interface is shared with the extension rather than rebuilt as native wi
 
 ## One-time installation
 
+**Pi Voice 3.1.1 uses a new signing certificate.** To move from a GitHub release through 3.1.0, save drafts and note settings, verify the new APK, then uninstall only Pi Voice and install 3.1.1. Keep Termux installed. Reinstalling clears the companion's preferences and permissions. See [Updating](../README.md#updating).
+
 First follow the [installation steps](../README.md#installation) for the extension; installing the APK alone is not sufficient. This preview expects standard Termux paths, the project at `~/pi-voice`, and managed Pi at `~/.pi/agent/bin/pi`.
 
 Either build the APK below, or download **both** `pi-voice.apk` and `pi-voice.apk.sha256` from [Releases](https://github.com/Endogen/pi-voice/releases) into `~/pi-voice/native/out/` (create this directory). From that directory run `sha256sum -c pi-voice.apk.sha256`; use trusted source/builds, because this app requests broad Termux access. The checksum catches download corruption, not a maliciously replaced release. Source checkout/build does not enable external commands or install the APK automatically.
@@ -91,6 +93,8 @@ The checksum/size are from Google's [SDK repository metadata](https://dl.google.
 `out/`, `tools/`, and generated PNG resources are ignored by native's `.gitignore`. Build tools/platform files add development storage; the APK itself is small because it reuses the installed WebView provider and local frontend.
 
 ### Build on GitHub Actions
+
+The release signing certificate changed in 3.1.1. Its public SHA-256 fingerprint is `2d180d82538ba7707c792700a21ebf2a15487fd5795ca6f25e1bbcf0f6e7b229`. Use this identity for subsequent in-place updates.
 
 The manually dispatched **Android release build** workflow (`.github/workflows/android-build.yml`) tests the checked-out commit and builds it on Ubuntu with Node 22, Java 21 and Android SDK 35. It uploads only the APK, its SHA-256 checksum and `BUILD-INFO.txt` with the source commit and build URL:
 
