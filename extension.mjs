@@ -84,11 +84,16 @@ function firstQuestion(context) {
 }
 
 function readMessages(context) {
-  return context.sessionManager.getBranch()
-    .filter((entry) => entry.type === 'message' && ['user', 'assistant'].includes(entry.message.role))
-    .slice(-40)
-    .map(publicMessage)
-    .filter((message) => message.text || message.imageCount || message.stopReason);
+  const branch = context.sessionManager.getBranch();
+  const messages = [];
+  // Tool-only turns can outnumber visible messages by a wide margin.
+  for (let i = branch.length - 1; i >= 0 && messages.length < 40; i--) {
+    const entry = branch[i];
+    if (entry.type !== 'message' || !['user', 'assistant'].includes(entry.message.role)) continue;
+    const message = publicMessage(entry);
+    if (message.text.trim() || message.imageCount || message.stopReason) messages.push(message);
+  }
+  return messages.reverse();
 }
 
 // Never return base64 in the frequently polled state/history response.

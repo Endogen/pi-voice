@@ -41,7 +41,10 @@ class Activity {
   add(step) {
     const entry = { id: ++this.sequence, started: this.now(), status: 'running', ...step };
     this.steps.push(entry);
-    if (this.steps.length > maxSteps) this.steps = this.steps.slice(-maxSteps);
+    if (this.steps.length > maxSteps) {
+      const removed = this.steps.shift();
+      for (const [id, tool] of this.tools) if (tool === removed) this.tools.delete(id);
+    }
     this.version++;
     return entry;
   }
@@ -63,6 +66,7 @@ class Activity {
 
   settle() {
     for (const entry of this.steps) this.finish(entry);
+    this.tools.clear();
     this.prompt = undefined;
     this.version++;
   }

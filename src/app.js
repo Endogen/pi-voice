@@ -544,17 +544,18 @@ function resetActivity() {
   expandedSteps.clear();
   if ($('activity-dialog').open) renderActivity();
 }
+const activityTarget = () => JSON.stringify([sessionTarget().key, state?.runId]);
 async function pollActivity() {
   if (activityPolling || !sessionReady()) return;
   activityPolling = true;
-  const requested = sessionTarget().key;
+  const requested = activityTarget();
   try {
     const next = await api('activity');
-    if (requested !== sessionTarget().key) return;
+    if (requested !== activityTarget()) return;
     activitySupported = true;
     activityData = next;
   } catch (error) {
-    if (requested !== sessionTarget().key) return;
+    if (requested !== activityTarget()) return;
     if ([404, 501].includes(error.status)) { activitySupported = false; activityData = undefined; }
   } finally {
     activityPolling = false;
@@ -877,6 +878,7 @@ const poll = globalThis.PiVoicePolling.create({
     sessionState.switchPending = false;
     const wasConnected = connected;
     const changed = state && (state.sessionId !== next.sessionId || state.instanceId !== next.instanceId);
+    const newRun = state && state.runId !== next.runId;
     const replaced = changed && !state.empty && !userSwitch;
     // A terminal follow-up can overtake our question between polls. The preview
     // only fills the gap until Pi's history advances.
@@ -903,8 +905,8 @@ const poll = globalThis.PiVoicePolling.create({
     $('connection').classList.toggle('disconnected', false);
     if (!wakeSyncing && next.wakeLock) showWakeStatus(next.wakeLock);
     void syncWakeLock();
+    if (changed || newRun) resetActivity();
     if (changed) {
-      resetActivity();
       // Do not automatically send a recording into a newly selected session.
       cancelRecording();
       cancelAutoSend();

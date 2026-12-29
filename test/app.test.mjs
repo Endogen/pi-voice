@@ -2960,3 +2960,27 @@ test('a session that has already stopped during launch releases the composer imm
   assert.equal(h.el('new-session').disabled, false);
   assert.match(h.el('notice').textContent, /stopped/i);
 });
+
+test('a new run in the same worker clears old Activity and discards late steps', async () => {
+  const h = await setup();
+  h.state.runId = 'original';
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  const old = { steps: [{ id: 1, kind: 'tool', name: 'read', summary: 'old.txt', status: 'done', started: 1, ended: 2 }] };
+  h.network.activity = () => Response.json(old);
+  h.el('open-activity').click();
+  await flush();
+  assert.match(textOf(h.el('activity-list')), /old.txt/);
+  const slow = deferred();
+  h.network.activity = () => slow.promise;
+  const previous = vm.runInContext('pollActivity()', h.context);
+  h.state.runId = 'new';
+  await vm.runInContext('poll()', h.context);
+  assert.doesNotMatch(textOf(h.el('activity-list')), /old.txt/);
+  slow.resolve(Response.json(old));
+  await previous;
+  assert.doesNotMatch(textOf(h.el('activity-list')), /old.txt/);
+  h.network.activity = () => Response.json({ steps: [{ ...old.steps[0], summary: 'new.txt' }] });
+  await vm.runInContext('pollActivity()', h.context);
+  assert.match(textOf(h.el('activity-list')), /new.txt/);
+});

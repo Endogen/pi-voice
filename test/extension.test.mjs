@@ -563,3 +563,25 @@ test('a delayed Stop cannot abort a later task or compaction in the same convers
   assert.equal((await request('abort', second)).status, 409);
   assert.equal(h.aborts(), 1);
 });
+
+test('invisible tool turns do not evict the current question from the last 40 visible messages', async (t) => {
+  const h = harness();
+  for (let i = 0; i < 42; i++) {
+    h.branch.push({ type: 'message', id: 'visible-' + i, message: { role: i % 2 ? 'user' : 'assistant', content: 'Message ' + i } });
+  }
+  for (let i = 0; i < 50; i++) {
+    h.branch.push({ type: 'message', id: 'internal-' + i, message: { role: 'assistant',
+      content: [{ type: 'text', text: '  ' }, { type: 'toolCall', name: 'read' }], stopReason: 'toolUse' } });
+  }
+  await h.events.get('session_start')({ reason: 'startup' }, h.ctx);
+  t.after(() => h.events.get('session_shutdown')({ reason: 'quit' }, h.ctx));
+  const ep = await endpoint();
+  const read = async (suffix) => (await fetch(ep.origin + '/api/state' + suffix, { headers: { Authorization: 'Bearer ' + ep.token } })).json();
+  const { messages } = await read('');
+  assert.equal(messages.length, 40);
+  assert.equal(messages[0].id, 'visible-2');
+  assert.equal(messages.at(-1).id, 'visible-41');
+  assert.equal((await read('?summary=1')).preview, 'Message 41');
+  h.branch.push({ type: 'message', id: 'error', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'Failed' } });
+  assert.equal((await read('')).messages.at(-1).error, 'Failed');
+});

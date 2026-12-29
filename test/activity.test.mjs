@@ -50,3 +50,18 @@ test('activity is bounded, resets per run and marks failed tools', () => {
   assert.equal(summarize({ file_path: '/x/y.js', content: 'long' }), '/x/y.js');
   assert.equal(summarize('a'.repeat(500)).length, 200);
 });
+
+test('evicted tools and late results after settlement cannot mutate the visible activity log', () => {
+  const log = createActivity();
+  log.start();
+  for (let i = 0; i <= 60; i++) log.toolStart({ toolCallId: 'call-' + i, toolName: 'read' });
+  const result = { content: [{ type: 'text', text: 'late output' }] };
+  const visible = log.snapshot();
+  log.toolUpdate({ toolCallId: 'call-0', partialResult: result });
+  log.toolEnd({ toolCallId: 'call-0', result });
+  assert.deepEqual(log.snapshot(), visible, 'An evicted step must not produce an activity update');
+  log.settle();
+  const settled = log.snapshot();
+  log.toolEnd({ toolCallId: 'call-60', result });
+  assert.deepEqual(log.snapshot(), settled, 'The completed run is immutable');
+});
