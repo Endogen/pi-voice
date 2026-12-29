@@ -784,7 +784,6 @@ globalThis.PiVoicePlayback = (() => {
     async function startNewSession() {
       if (!canStart()) return;
       if (!sessionState.sessionsSupported) { notice('Restart Pi once to run sessions in parallel. Your conversation and draft are kept.', true); return; }
-      cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       // Always keep the current Pi: replacing an idle runtime made its conversation
       // disappear from Sessions, even though it was still saved on disk.
       const proceed = await confirm({ title: 'Start a new session?', message: 'It runs alongside this one, which keeps running; switch back any time from Sessions. Your unsent draft and images stay in the composer.', confirm: 'Start session' });
@@ -947,7 +946,6 @@ globalThis.PiVoicePlayback = (() => {
     }
     async function closeSession(item) {
       const version = sessionState.selectionVersion;
-      if (item.handle === currentHandle()) cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       const working = item.busy || item.pending ? 'Pi is still working there; its task will stop. ' : '';
       if (!await confirm({ title: `Close “${item.title || 'this session'}”?`, message: `${working}The conversation stays saved in Pi.`, confirm: 'Close session', danger: true })) return;
       try {
@@ -1146,7 +1144,10 @@ let activitySupported = true;
 let activityPolling = false;
 const expandedSteps = new Set();
 const dialogs = globalThis.PiVoiceDialogs.create({ element: $, createElement: (tag) => document.createElement(tag) });
-const ask = (options) => dialogs.ask(options);
+function ask(options) {
+  cancelAutoSendForDialog();
+  return dialogs.ask(options);
+}
 const sessionsController = globalThis.PiVoiceSessions.create({
   element: $, api, app: () => ({ connected, sending, listening, preparingImages }),
   controls, poll: () => poll(), notice, haptic, confirm: ask, cancelAutoSend,
@@ -1282,6 +1283,10 @@ function cancelAutoSend(message) {
   autoSend = undefined;
   $('auto-send-edit').hidden = true;
   if (message) notice(message);
+}
+function cancelAutoSendForDialog() {
+  // Modal dialogs make the countdown and its Edit button inaccessible.
+  cancelAutoSend('Auto-send cancelled. Review the draft, then tap Send.');
 }
 function draftMatches(entry) {
   return state?.sessionId === entry.sessionId && state?.handle === entry.handle
@@ -2123,7 +2128,7 @@ function stopRecognition(current) {
 function acceptTranscript(recording) {
   $('draft').value = appendSpeech(recording.base, recording.transcript);
   controls();
-  if ($('auto-send').checked && !attachments.length && !document.hidden) scheduleAutoSend($('draft').value.trim());
+  if ($('auto-send').checked && !attachments.length && !document.hidden && !sheetOpen()) scheduleAutoSend($('draft').value.trim());
   else notice(attachments.length ? 'Transcript and images ready. Review them, then tap Send.' : 'Transcript ready. Review it, then tap Send to Pi.');
 }
 
@@ -2313,6 +2318,7 @@ $('awake').addEventListener('change', () => {
 for (const name of ['sessions', 'activity', 'history', 'settings', 'model']) {
   const dialog = $(`${name}-dialog`);
   $(`open-${name}`).addEventListener('click', () => {
+    cancelAutoSendForDialog();
     if (name === 'history') renderMessages(state?.messages || []);
     if (name === 'sessions') { renderSessions(); void pollSessions(); }
     if (name === 'activity') { renderActivity(); void pollActivity(); }

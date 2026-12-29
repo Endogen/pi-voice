@@ -43,7 +43,10 @@ let activitySupported = true;
 let activityPolling = false;
 const expandedSteps = new Set();
 const dialogs = globalThis.PiVoiceDialogs.create({ element: $, createElement: (tag) => document.createElement(tag) });
-const ask = (options) => dialogs.ask(options);
+function ask(options) {
+  cancelAutoSendForDialog();
+  return dialogs.ask(options);
+}
 const sessionsController = globalThis.PiVoiceSessions.create({
   element: $, api, app: () => ({ connected, sending, listening, preparingImages }),
   controls, poll: () => poll(), notice, haptic, confirm: ask, cancelAutoSend,
@@ -179,6 +182,10 @@ function cancelAutoSend(message) {
   autoSend = undefined;
   $('auto-send-edit').hidden = true;
   if (message) notice(message);
+}
+function cancelAutoSendForDialog() {
+  // Modal dialogs make the countdown and its Edit button inaccessible.
+  cancelAutoSend('Auto-send cancelled. Review the draft, then tap Send.');
 }
 function draftMatches(entry) {
   return state?.sessionId === entry.sessionId && state?.handle === entry.handle
@@ -1020,7 +1027,7 @@ function stopRecognition(current) {
 function acceptTranscript(recording) {
   $('draft').value = appendSpeech(recording.base, recording.transcript);
   controls();
-  if ($('auto-send').checked && !attachments.length && !document.hidden) scheduleAutoSend($('draft').value.trim());
+  if ($('auto-send').checked && !attachments.length && !document.hidden && !sheetOpen()) scheduleAutoSend($('draft').value.trim());
   else notice(attachments.length ? 'Transcript and images ready. Review them, then tap Send.' : 'Transcript ready. Review it, then tap Send to Pi.');
 }
 
@@ -1210,6 +1217,7 @@ $('awake').addEventListener('change', () => {
 for (const name of ['sessions', 'activity', 'history', 'settings', 'model']) {
   const dialog = $(`${name}-dialog`);
   $(`open-${name}`).addEventListener('click', () => {
+    cancelAutoSendForDialog();
     if (name === 'history') renderMessages(state?.messages || []);
     if (name === 'sessions') { renderSessions(); void pollSessions(); }
     if (name === 'activity') { renderActivity(); void pollActivity(); }

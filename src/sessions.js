@@ -16,7 +16,6 @@
     async function startNewSession() {
       if (!canStart()) return;
       if (!sessionState.sessionsSupported) { notice('Restart Pi once to run sessions in parallel. Your conversation and draft are kept.', true); return; }
-      cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       // Always keep the current Pi: replacing an idle runtime made its conversation
       // disappear from Sessions, even though it was still saved on disk.
       const proceed = await confirm({ title: 'Start a new session?', message: 'It runs alongside this one, which keeps running; switch back any time from Sessions. Your unsent draft and images stay in the composer.', confirm: 'Start session' });
@@ -179,7 +178,6 @@
     }
     async function closeSession(item) {
       const version = sessionState.selectionVersion;
-      if (item.handle === currentHandle()) cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       const working = item.busy || item.pending ? 'Pi is still working there; its task will stop. ' : '';
       if (!await confirm({ title: `Close “${item.title || 'this session'}”?`, message: `${working}The conversation stays saved in Pi.`, confirm: 'Close session', danger: true })) return;
       try {

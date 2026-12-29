@@ -2750,3 +2750,43 @@ test('a default worker that stops responding on startup leaves the host usable',
   assert.equal(h.el('session-title').textContent, 'Test');
   assert.equal(h.el('microphone').disabled, false);
 });
+
+test('opening a sheet cancels auto-send even when the sheet closes before the deadline', async () => {
+  for (const name of ['settings', 'model', 'sessions', 'history', 'activity']) {
+    const h = await setup({ autoSend: true });
+    speak(h, 'Review this first');
+    h.el('open-' + name).click();
+    h.el('close-' + name).click();
+    assert.equal(h.el('auto-send-edit').hidden, true, name);
+    await autoSendDue(h);
+    assert.deepEqual(h.prompts, [], name);
+    assert.equal(h.el('draft').value, 'Review this first');
+  }
+});
+
+test('Stop confirmation cannot cover Edit while an automatic prompt goes through', async () => {
+  const h = await setup({ autoSend: true });
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  h.el('confirm-dialog').onShowModal = undefined;
+  speak(h, 'Do not queue this');
+  const stop = h.el('abort').click();
+  assert.equal(h.el('confirm-dialog').open, true);
+  await autoSendDue(h);
+  h.el('confirm-cancel').click();
+  await stop;
+  assert.deepEqual(h.prompts, []);
+  assert.equal(h.el('draft').value, 'Do not queue this');
+});
+
+test('a transcript completed behind a sheet stays in the draft for manual review', async () => {
+  const h = await setup({ autoSend: true });
+  h.el('microphone').click();
+  h.el('open-settings').click();
+  h.instances[0].onresult(result('Final words'));
+  h.instances[0].onend();
+  await autoSendDue(h);
+  assert.deepEqual(h.prompts, []);
+  assert.equal(h.el('draft').value, 'Final words');
+  assert.match(h.el('notice').textContent, /Review/);
+});
