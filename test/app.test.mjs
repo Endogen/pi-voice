@@ -355,6 +355,15 @@ test('Read aloud cannot start on the previous answer while the next session load
   assert.equal(h.utterances[0].text, 'Selected answer');
 });
 
+test('Read aloud skips a textless response and the session stays connected', async () => {
+  const h = await setup({ playback: true });
+  await completedReply(h);
+  h.state.messages = [{ role: 'assistant', imageCount: 1 }];
+  await vm.runInContext('poll()', h.context);
+  assert.equal(h.el('read-aloud').hidden, true);
+  assert.equal(h.el('new-session').disabled, false);
+});
+
 test('Read aloud never presents interrupted text as a finished reply', async () => {
   const h = await setup({ playback: true });
   for (const stopReason of ['error', 'aborted']) {
@@ -367,7 +376,7 @@ test('Read aloud never presents interrupted text as a finished reply', async () 
   }
 });
 
-for (const change of ['reply', 'session', 'worker', 'busy', 'send']) {
+for (const change of ['reply', 'session', 'worker', 'busy', 'replacement', 'send']) {
   test(`reading stops when ${change} changes the displayed reply context`, async () => {
     const h = await setup({ playback: true });
     await completedReply(h);
@@ -375,6 +384,7 @@ for (const change of ['reply', 'session', 'worker', 'busy', 'send']) {
     if (change === 'reply') h.state.messages[1].text = 'A new reply';
     if (change === 'session') h.state.sessionId = 'session-two';
     if (change === 'worker') h.state.instanceId = 'replacement-worker';
+    if (change === 'replacement') h.state.newSessionAction = { status: 'starting' };
     if (change === 'busy') h.state.busy = true;
     if (change === 'send') { h.el('draft').value = 'Next question'; await vm.runInContext('send()', h.context); }
     else await vm.runInContext('poll()', h.context);
