@@ -11,6 +11,20 @@ export function enableExternalApps(contents) {
   return `${contents}${contents.endsWith('\n') || !contents ? '' : '\n'}\n# Pi Voice: only apps granted RUN_COMMAND may execute in Termux.\nallow-external-apps=true\n`;
 }
 
+async function enableSettings({ contents, directory, path, prefix, exec, log }) {
+  const next = enableExternalApps(contents);
+  if (next !== contents) {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const backup = `${path}.before-pi-voice-native-${Date.now()}`;
+    await writeFile(backup, contents, { flag: 'wx', mode: 0o600 });
+    await writeFile(path, next, { mode: 0o600 });
+    await chmod(path, 0o600);
+    log(`Enabled allow-external-apps=true. Previous settings backed up to ${backup}.`);
+  } else log('allow-external-apps=true was already enabled.');
+  await exec(join(prefix, 'bin/termux-reload-settings'), []).catch(() => log('Reopen Termux once to reload its settings.'));
+  log('This enables the Termux external-command interface. Only grant RUN_COMMAND to trusted apps: it is a broad shell permission.');
+}
+
 export async function setupNative(args, {
   home = homedir(), prefix = process.env.PREFIX || '/data/data/com.termux/files/usr',
   exec = promisify(execFile), log = console.log,
@@ -20,17 +34,7 @@ export async function setupNative(args, {
   const path = join(directory, 'termux.properties');
   const contents = await readFile(path, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; });
   if (args.includes('--enable')) {
-    const next = enableExternalApps(contents);
-    if (next !== contents) {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const backup = `${path}.before-pi-voice-native-${Date.now()}`;
-      await writeFile(backup, contents, { flag: 'wx', mode: 0o600 });
-      await writeFile(path, next, { mode: 0o600 });
-      await chmod(path, 0o600);
-      log(`Enabled allow-external-apps=true. Previous settings backed up to ${backup}.`);
-    } else log('allow-external-apps=true was already enabled.');
-    await exec(join(prefix, 'bin/termux-reload-settings'), []).catch(() => log('Reopen Termux once to reload its settings.'));
-    log('This enables the Termux external-command interface. Only grant RUN_COMMAND to trusted apps: it is a broad shell permission.');
+    await enableSettings({ contents, directory, path, prefix, exec, log });
   } else {
     const value = [...contents.matchAll(/^[\t ]*allow-external-apps[\t ]*=[\t ]*([^\r\n]*)/gm)].at(-1)?.[1].trim();
     log(`Termux external commands: ${value === 'true' ? 'enabled' : 'disabled/default'}. Settings were not changed.`);
