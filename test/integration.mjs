@@ -117,6 +117,10 @@ try {
   const staleModel = await fetch(`${endpoint.origin}/api/model`, { method: 'POST', headers,
     body: JSON.stringify({ sessionId: state.sessionId, provider: 'pi-voice-test', id: 'text', expectedModel: { provider: 'pi-voice-test', id: 'text' } }) });
   assert.equal(staleModel.status, 409, 'A stale previous-model snapshot must not override a later selection');
+  const stalePrompt = await fetch(endpoint.origin + '/api/prompt', { method: 'POST', headers,
+    body: JSON.stringify({ id: 'stale-model-prompt', sessionId: state.sessionId, text: 'Do not enqueue',
+      expectedModel: { provider: 'pi-voice-test', id: 'text' } }) });
+  assert.equal(stalePrompt.status, 409, 'A stale model must not receive the draft');
   // Exercise real RPC session replacement and extension recreation. App New
   // now spawns a separate TUI, covered by native/integration.mjs. Internal slash
   // commands sent by an extension are not dispatched in Pi's RPC mode.
@@ -162,7 +166,7 @@ try {
   // test extension captures/consumes input, so no image ever reaches a provider.
   const png = { mimeType: 'image/png', data: (await readFile(new URL('../public/icon-192.png', import.meta.url))).toString('base64') };
   for (let attempt = 0; attempt < 2; attempt++) {
-    const body = { id: `image-native-${attempt}`, sessionId: previous.sessionId, text: attempt ? '' : '/new inspect this screenshot literally', images: [png] };
+    const body = { id: `image-native-${attempt}`, sessionId: previous.sessionId, expectedModel: previous.modelSelection, text: attempt ? '' : '/new inspect this screenshot literally', images: [png] };
     for (let retry = 0; retry < 2; retry++) {
       const result = await fetch(`${endpoint.origin}/api/prompt`, {
         method: 'POST', headers: { Authorization: `Bearer ${endpoint.token}`, 'Content-Type': 'application/json' },

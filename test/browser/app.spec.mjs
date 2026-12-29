@@ -122,3 +122,27 @@ test('thinking level and compaction use page-drawn controls, and declining a que
   await expect(page.locator('#compact')).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('opening Settings during a voice countdown keeps the transcript for review', async ({ page, app }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pi-voice-auto-send', 'true');
+    window.SpeechRecognition = class {
+      start() {
+        this.onresult({ results: [Object.assign([{ transcript: 'Review these words' }], { isFinal: true })] });
+        this.onend();
+      }
+    };
+  });
+  await page.clock.install();
+  await page.reload();
+  await expect(page.locator('#connection')).toContainText('Ready');
+  await page.locator('#microphone').click();
+  await expect(page.locator('#auto-send-edit')).toBeVisible();
+  await page.locator('#open-settings').click();
+  await expect(page.locator('#settings-dialog')).toBeVisible();
+  await page.clock.fastForward(3000);
+  await page.locator('#close-settings').click();
+  await expect(page.locator('#auto-send-edit')).toBeHidden();
+  await expect(page.locator('#draft')).toHaveValue('Review these words');
+  expect(app.requests.filter((r) => r.path === '/api/prompt')).toHaveLength(0);
+});
