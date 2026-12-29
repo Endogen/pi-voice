@@ -363,3 +363,38 @@ test('a malformed path in a saved record does not break the rest of the session 
   assert.equal(snapshot.stopped[0].restorable, false);
   await assert.rejects(h.manager.restore(randomUUID(), stopped), { status: 409 });
 });
+
+test('legacy records respect a closed conversation while unrelated PIDs remain restorable', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  const { sessionId } = h.live[0];
+  await h.manager.close(handle, h.live[0]);
+  h.live.length = 0;
+  h.panes.clear();
+  h.alive.clear();
+  await mkdir(join(h.directory, 'running'));
+  for (const pid of [9001, 9002]) {
+    const sessionFile = join(h.directory, pid + '.jsonl');
+    await writeFile(sessionFile, '{}\n');
+    const legacy = { pid, cwd: h.directory, sessionFile, sessionId: pid === 9001 ? sessionId : 'unrelated' };
+    await writeFile(join(h.directory, 'running', pid + '.json'), JSON.stringify(legacy));
+  }
+  const { stopped } = await h.manager.snapshot();
+  assert.deepEqual(stopped.map((item) => item.sessionId), ['unrelated']);
+  assert.equal(stopped[0].restorable, true);
+});
+
+test('an older running record cannot replace the last known save of a stopped session', async (t) => {
+  const h = await fixture(t);
+  const handle = randomUUID();
+  const entry = { handle, pid: 9001, sessionId: 'current', instanceId: randomUUID(), cwd: h.directory,
+    sessionFile: join(h.directory, 'current.jsonl'), updated: 500, status: 'stopped' };
+  h.registry.data.entries[handle] = entry;
+  await writeFile(entry.sessionFile, '{}\n');
+  await mkdir(join(h.directory, 'running'));
+  await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify({ ...entry, updated: 100 }));
+  const { stopped } = await h.manager.snapshot();
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0].updated, 500);
+});
