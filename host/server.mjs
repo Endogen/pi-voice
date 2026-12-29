@@ -36,23 +36,15 @@ async function forwardWorker({ manager, client }, handle, req, res) {
   await client.forward(entry, req, res);
 }
 
-async function selectedWorker(manager, selected, handle) {
-  if (!selected) return;
-  try { return await manager.target(selected); }
-  catch (error) { if (handle || error.status !== 410) throw error; }
-}
-
 async function sendState(host, handle, send) {
   const { registry, manager, client, version } = host;
-  const selected = handle || registry.data.selected;
-  const entry = await selectedWorker(manager, selected, handle);
-  if (!entry) {
-    const current = registry.data.entries[selected];
+  const entry = handle ? await manager.target(handle) : await manager.selection();
+  if (entry?.status !== 'ready') {
     send(200, { empty: true, title: 'Pi Voice', messages: [], voiceVersion: version,
-      sessionId: '', selected, status: current?.status || 'empty', error: current?.error || host.startupError });
+      sessionId: '', selected: entry?.handle ?? null, status: entry?.status || 'empty', error: entry?.error || host.startupError });
   } else {
     const state = await client.request(entry, 'state');
-    if (selected === registry.data.selected) host.startupError = undefined;
+    if (entry.handle === registry.data.selected) host.startupError = undefined;
     send(200, { ...state, handle: entry.handle, instanceId: entry.instanceId });
   }
 }

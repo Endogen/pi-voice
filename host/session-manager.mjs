@@ -70,6 +70,7 @@ export function createSessionManager({ directory, registry, launcher, client, cw
     close: (handle, body) => serial(() => manager.close(handle, body)),
     forget: (handle) => serial(() => manager.forget(handle)),
     snapshot: () => serial(() => manager.snapshot()),
+    selection: () => serial(() => manager.selection()),
     target: (handle) => serial(() => manager.target(handle)),
     prepareStop: () => serial(() => manager.prepareStop()),
   };
@@ -311,6 +312,13 @@ class SessionManager {
     await this.reconcile();
     return { selected: this.data.selected, sessions: this.entries().filter(active).map(publicEntry),
       stopped: await Promise.all(this.entries().filter((e) => ['stopped', 'failed'].includes(e.status)).map(async (e) => ({ ...publicEntry(e), restorable: Boolean(await resumable(e)) }))) };
+  }
+
+  async selection() {
+    // Reconciliation can change the selection when a worker finishes closing.
+    await this.reconcile();
+    const entry = this.data.selected && this.data.entries[this.data.selected];
+    return entry && { ...entry };
   }
 
   async target(handle) {

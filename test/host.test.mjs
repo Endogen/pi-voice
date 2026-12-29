@@ -16,7 +16,7 @@ async function until(check, label, timeout = 10000) {
   while (Date.now() < end) { const value = await check(); if (value) return value; await delay(30); }
   throw new Error(`Timed out: ${label}`);
 }
-async function fixture(t, { loseFirstLaunchAck = false } = {}) {
+async function fixture(t, { loseFirstLaunchAck = false, interval = 30 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'pi-voice-host-'));
   const directory = join(root, 'voice');
   const processes = new Map();
@@ -52,7 +52,7 @@ async function fixture(t, { loseFirstLaunchAck = false } = {}) {
     })));
     await rm(root, { recursive: true, force: true });
   });
-  const start = async () => { host = await createHost({ directory, port: 0, launcher, interval: 30, managerOptions: { cwd: root } }); await host.ready; return host; };
+  const start = async () => { host = await createHost({ directory, port: 0, launcher, interval, managerOptions: { cwd: root } }); await host.ready; return host; };
   await start();
   const token = (await readFile(join(directory, 'token'), 'utf8')).trim();
   const request = async (path, body, session) => {
@@ -67,6 +67,26 @@ async function fixture(t, { loseFirstLaunchAck = false } = {}) {
     ready: async (handle) => until(async () => (await request('sessions')).data.sessions.find((e) => (!handle || e.handle === handle) && e.status === 'ready'), 'worker readiness'),
   };
 }
+
+test('the first state read after exit follows the new selection while explicit stale targets stay unavailable', async (t) => {
+  // Make the state read itself the first reconciliation after each exit.
+  const h = await fixture(t, { interval: 60000 });
+  const first = await h.ready();
+  const spawn = await h.request('session/spawn', { id: randomUUID() }, first);
+  const second = await h.ready(spawn.data.handle);
+  async function closeAndRead(entry) {
+    const { child } = h.processes.get(entry.handle);
+    const close = await h.request('session/close', { sessionId: entry.sessionId, instanceId: entry.instanceId }, entry);
+    assert.equal(close.status, 202);
+    await until(() => child.exitCode === 0, 'worker exit');
+    return (await h.request('state')).data;
+  }
+  assert.equal((await closeAndRead(first)).handle, second.handle);
+  assert.equal((await h.request('state', undefined, first)).status, 410);
+  const empty = await closeAndRead(second);
+  assert.equal(empty.selected, null);
+  assert.equal(empty.status, 'empty');
+});
 
 test('a late successful startup retires the launch error even after returning to an empty host', async (t) => {
   const h = await fixture(t, { loseFirstLaunchAck: true });
