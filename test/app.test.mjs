@@ -339,13 +339,42 @@ test('leaving the app stops playback and returning never auto-resumes it', async
   assert.equal(h.el('read-label').textContent, 'Read aloud');
 });
 
-for (const change of ['reply', 'session', 'busy', 'send']) {
+test('Read aloud cannot start on the previous answer while the next session loads', async () => {
+  const h = await setup({ playback: true });
+  await completedReply(h, 'Previous answer');
+  const next = deferred();
+  h.network.state = () => next.promise;
+  vm.runInContext("sessionsController.switchTo('session-other')", h.context);
+  h.el('read-aloud').click();
+  assert.equal(h.utterances.length, 0);
+  assert.equal(h.el('read-aloud').hidden, true);
+  next.resolve(Response.json({ ...h.state, handle: 'session-other', instanceId: 'other-worker',
+    messages: [{ role: 'assistant', text: 'Selected answer' }] }));
+  await flush();
+  h.el('read-aloud').click();
+  assert.equal(h.utterances[0].text, 'Selected answer');
+});
+
+test('Read aloud never presents interrupted text as a finished reply', async () => {
+  const h = await setup({ playback: true });
+  for (const stopReason of ['error', 'aborted']) {
+    h.state.messages = [{ role: 'assistant', text: 'Incomplete response', stopReason }];
+    await vm.runInContext('poll()', h.context);
+    assert.match(h.el('latest-answer').dataset.content, /Incomplete response/);
+    assert.equal(h.el('read-aloud').hidden, true);
+    h.el('read-aloud').click();
+    assert.equal(h.utterances.length, 0);
+  }
+});
+
+for (const change of ['reply', 'session', 'worker', 'busy', 'send']) {
   test(`reading stops when ${change} changes the displayed reply context`, async () => {
     const h = await setup({ playback: true });
     await completedReply(h);
     h.el('read-aloud').click();
     if (change === 'reply') h.state.messages[1].text = 'A new reply';
     if (change === 'session') h.state.sessionId = 'session-two';
+    if (change === 'worker') h.state.instanceId = 'replacement-worker';
     if (change === 'busy') h.state.busy = true;
     if (change === 'send') { h.el('draft').value = 'Next question'; await vm.runInContext('send()', h.context); }
     else await vm.runInContext('poll()', h.context);

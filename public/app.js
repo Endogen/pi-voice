@@ -1682,11 +1682,14 @@ async function pollActivity() {
     if ($('activity-dialog').open) renderActivity();
   }
 }
+function finishedReply(answer) {
+  return !answer?.stopReason && Boolean(answer?.text?.trim());
+}
 function readingTarget() {
-  if (!state || busyHere() || sending || sessionStarting()) return;
+  if (!state || sessionState.switchPending || busyHere() || sending || sessionStarting()) return;
   const { question, answer } = latestExchange(state.messages || []);
-  if (!answer?.text?.trim()) return;
-  return { text: answer.text, key: JSON.stringify([state.sessionId, question, answer]) };
+  if (!finishedReply(answer)) return;
+  return { text: answer.text, key: JSON.stringify([sessionTarget().key, question, answer]) };
 }
 function readingControls() {
   const target = readingTarget();
@@ -2008,7 +2011,7 @@ const poll = globalThis.PiVoicePolling.create({
     // than when it was last idle. Pi may store the final message while still
     // busy, so consecutive polls are not compared. Switches only set a baseline.
     const lastReply = latest.answer;
-    const answer = lastReply?.stopReason || !lastReply?.text?.trim() ? null : lastReply.id;
+    const answer = finishedReply(lastReply) ? lastReply.id : null;
     const sameSession = state && !changed && !userSwitch && state.handle === next.handle;
     const idle = !next.busy && !next.pending;
     const replied = Boolean(sameSession && idle && answer && answer !== replyBaseline);
