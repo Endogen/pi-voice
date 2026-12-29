@@ -1485,6 +1485,9 @@ function microphoneControls(locked) {
   mic.classList.toggle('active', listening);
   if (!listening) setText('listening', speechHint());
 }
+function canStop() {
+  return sessionReady() && !sending && (busyHere() || sessionOptions.compacting());
+}
 function activityControls() {
   const working = Boolean(connected && (busyHere() || sending || sessionOptions.compacting()));
   $('thinking').hidden = !working;
@@ -1494,7 +1497,7 @@ function activityControls() {
   $('open-activity').hidden = !sessionReady();
   $('latest-answer').setAttribute('aria-busy', String(working));
   $('abort').hidden = !working;
-  $('abort').disabled = !working || sending;
+  $('abort').disabled = !canStop();
 }
 function activityLabel() {
   if (sending) return 'Sending…';
@@ -2220,16 +2223,29 @@ $('draft').addEventListener('input', () => { cancelAutoSend('Auto-send cancelled
 $('draft').addEventListener('pointerdown', () => cancelAutoSend('Auto-send cancelled. Tap Send when ready.'));
 $('auto-send-edit').addEventListener('click', () => { cancelAutoSend('Auto-send cancelled. Tap Send when ready.'); $('draft').focus?.(); });
 $('clear').addEventListener('click', () => { cancelAutoSend(); $('draft').value = ''; setAttachments([]); controls(); });
-$('abort').addEventListener('click', async () => {
-  const sessionId = state?.sessionId;
-  if (!connected || !sessionId) return;
-  const question = sessionOptions.compacting()
+async function stopWork() {
+  if (!canStop()) return;
+  const target = sessionTarget();
+  const { runId } = state;
+  const current = () => target.key === sessionTarget().key && runId === state?.runId;
+  const compacting = sessionOptions.compacting();
+  const question = compacting
     ? { title: 'Stop compacting?', message: 'The conversation stays as it was.', confirm: 'Stop', danger: true }
     : { title: 'Stop Pi’s current task?', message: 'Already completed actions cannot be undone.', confirm: 'Stop task', danger: true };
-  if (!await ask(question) || !connected || state?.sessionId !== sessionId) return;
-  try { await api('abort', { method: 'POST', body: { sessionId } }); optimisticQuestion = undefined; notice('Stop requested.'); haptic('tap'); await poll(); }
-  catch (err) { notice(err.message, true); }
-});
+  if (!await ask(question) || !canStop() || !current() || compacting !== sessionOptions.compacting()) return;
+  await requestStop(target, runId, current);
+}
+async function requestStop(target, runId, current) {
+  try {
+    await api('abort', { method: 'POST', handle: target.handle, body: { sessionId: target.sessionId, runId } });
+    if (!current()) return;
+    optimisticQuestion = undefined;
+    notice('Stop requested.');
+    haptic('tap');
+    await poll({ fresh: true });
+  } catch (err) { if (current()) notice(err.message, true); }
+}
+$('abort').addEventListener('click', stopWork);
 for (const id of ['notify', 'sound', 'haptics']) {
   $(id).addEventListener('change', () => {
     storage.set(id, String($(id).checked));

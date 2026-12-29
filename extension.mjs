@@ -171,6 +171,8 @@ export default function installVoiceExtension(pi, { wakeLock = createWakeLock({ 
 }
 
 class VoiceExtension {
+  // Stop must identify the work being displayed, even across a runtime reload.
+  runId = randomUUID();
   managedId = validId(process.env.PI_VOICE_MANAGED_ID) ? process.env.PI_VOICE_MANAGED_ID : undefined;
   activity = createActivity();
   identity = processIdentity(process.pid);
@@ -222,6 +224,7 @@ class VoiceExtension {
       sessionPersistent: Boolean(context.sessionManager.getSessionFile()),
       ...modelState(context, this.models),
       compactSupported: typeof context.compact === 'function',
+      runId: this.runId,
       compaction: compaction ? { status: compaction.status, error: compaction.error, tokensBefore: compaction.tokensBefore, ended: compaction.ended } : undefined,
       busy: !context.isIdle(),
       pending: context.hasPendingMessages(),
@@ -250,6 +253,7 @@ class VoiceExtension {
 
   compact() {
     this.checkCompaction();
+    this.runId = randomUUID();
     // Stop also cancels a running compaction. Ignore stale completion callbacks.
     const entry = { status: 'running' };
     this.compaction = entry;
@@ -412,6 +416,7 @@ class VoiceExtension {
   }
 
   async agentStart(ctx) {
+    this.runId = randomUUID();
     this.activity.start(); this.answerBefore = latestAnswer(ctx)?.id;
     // Reassert the shared Termux lock before work, even if a prior command
     // failed or another Termux client released the Android lock meanwhile.

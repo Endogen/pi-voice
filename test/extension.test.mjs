@@ -535,3 +535,31 @@ test('unnamed sessions show the first real question and reflect model changes on
   assert.equal(empty.model, 'No model selected');
   assert.equal(empty.modelSupportsImages, false);
 });
+
+test('a delayed Stop cannot abort a later task or compaction in the same conversation', async (t) => {
+  const h = harness();
+  h.ctx.compact = () => {};
+  await h.events.get('session_start')({ reason: 'startup' }, h.ctx);
+  t.after(() => h.events.get('session_shutdown')({ reason: 'quit' }, h.ctx));
+  const ep = await endpoint();
+  const request = (path, body) => fetch(ep.origin + '/api/' + path, {
+    method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + ep.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const task = async () => {
+    await h.events.get('agent_start')({}, h.ctx);
+    const { sessionId, runId } = await (await request('state')).json();
+    return { sessionId, runId };
+  };
+  const first = await task();
+  await h.events.get('agent_settled')({}, h.ctx);
+  const second = await task();
+  assert.equal((await request('abort', first)).status, 409);
+  assert.equal(h.aborts(), 0);
+  assert.equal((await request('abort', second)).status, 200);
+  assert.equal(h.aborts(), 1);
+  await h.events.get('agent_settled')({}, h.ctx);
+  assert.equal((await request('compact', { sessionId: first.sessionId })).status, 202);
+  assert.equal((await request('abort', second)).status, 409);
+  assert.equal(h.aborts(), 1);
+});

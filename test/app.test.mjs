@@ -2545,3 +2545,77 @@ test('native recording releases the microphone after a failed start and rejects 
   assert.equal(h.nativeCalls.at(-1).method, 'start');
   assert.throws(() => new h.context.PiVoiceNativeRecognition().start(), /Another recording/);
 });
+
+test('Stop confirmation does not follow a restored conversation into a replacement worker', async () => {
+  const h = await setup();
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  h.el('confirm-dialog').onShowModal = undefined;
+  const stopping = h.el('abort').click();
+  assert.equal(h.el('confirm-dialog').open, true);
+  h.state.instanceId = 'replacement-worker';
+  await vm.runInContext('poll()', h.context);
+  h.el('confirm-accept').click();
+  await stopping;
+  assert.equal(h.requests.some((request) => request.path === '/api/abort'), false);
+  assert.equal(h.state.busy, true);
+});
+
+test('Stop stays disabled while the next session is loading', async () => {
+  const h = await setup();
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  const next = deferred();
+  h.network.state = () => next.promise;
+  vm.runInContext("sessionsController.switchTo('session-other')", h.context);
+  assert.equal(h.el('abort').disabled, true);
+  await h.el('abort').click();
+  assert.equal(h.requests.some((request) => request.path === '/api/abort'), false);
+  next.resolve(Response.json({ ...h.state, handle: 'session-other', instanceId: 'other-worker' }));
+  await flush();
+  assert.equal(h.el('abort').disabled, false);
+});
+
+test('late Stop completion cannot clear a new worker’s unacknowledged question', async () => {
+  const h = await setup();
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  const abort = deferred();
+  const original = h.context.fetch;
+  h.context.fetch = (path, options) => path === '/api/abort' ? abort.promise : original(path, options);
+  const stopping = h.el('abort').click();
+  await flush();
+  h.network.state = () => Response.json({ ...h.state, handle: 'session-other', instanceId: 'other-worker', sessionId: 'other-session', busy: false });
+  vm.runInContext("sessionsController.switchTo('session-other')", h.context);
+  await flush();
+  h.el('draft').value = 'New work';
+  await vm.runInContext('send()', h.context);
+  assert.equal(h.el('latest-question').textContent, 'New work');
+  abort.resolve(Response.json({ ok: true }));
+  await stopping;
+  assert.equal(h.el('latest-question').textContent, 'New work');
+  assert.doesNotMatch(h.el('notice').textContent, /Stop requested/);
+});
+
+test('confirming Stop compaction after it finishes does not abort a new task', async () => {
+  const h = await setup();
+  h.state.compaction = { status: 'running' };
+  await vm.runInContext('poll()', h.context);
+  h.el('confirm-dialog').onShowModal = undefined;
+  const stopping = h.el('abort').click();
+  h.state.compaction.status = 'done';
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  h.el('confirm-accept').click();
+  await stopping;
+  assert.equal(h.requests.some((request) => request.path === '/api/abort'), false);
+});
+
+test('Stop sends the observed run identity when supported by Pi', async () => {
+  const h = await setup();
+  Object.assign(h.state, { busy: true, runId: 'running-task' });
+  await vm.runInContext('poll()', h.context);
+  await h.el('abort').click();
+  const request = h.requests.find((r) => r.path === '/api/abort');
+  assert.deepEqual(request.body, { sessionId: h.state.sessionId, runId: 'running-task' });
+});

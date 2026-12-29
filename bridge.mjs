@@ -199,7 +199,10 @@ async function awake({ onAwake }, { req, send }) {
 async function abort({ getState, onAbort }, { req, send }) {
   const body = await readJSON(req);
   if (!body || typeof body.sessionId !== 'string' || !body.sessionId) throw fail(400, 'The current session ID is required. Refresh the app after updating.');
-  if (body.sessionId !== getState().sessionId) throw fail(409, 'The Pi session changed. Review the connected session before stopping it.');
+  const state = getState();
+  if (body.sessionId !== state.sessionId) throw fail(409, 'The Pi session changed. Review the connected session before stopping it.');
+  // Older pages only send the session ID.
+  if (body.runId !== undefined && body.runId !== state.runId) throw fail(409, 'The task changed. Review it before stopping.');
   onAbort();
   send(200, { ok: true });
 }
