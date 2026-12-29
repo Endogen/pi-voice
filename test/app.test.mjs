@@ -1542,6 +1542,50 @@ test('a new reply chimes and vibrates once; switching sessions or loading histor
   assert.deepEqual(haptics(), ['confirm'], 'Haptics can be turned off');
 });
 
+test('a late session list cannot replay a reply just heard before switching away', async () => {
+  const h = await setup();
+  h.document.listeners.pointerdown();
+  const other = { ...h.state, handle: 'session-other', sessionId: 'other', instanceId: 'other-instance' };
+  h.sessions.push(other);
+  const stale = Response.json({ sessions: [{ ...h.sessions[0], replyId: 'old-answer' }, other] });
+  const pending = deferred();
+  const sessions = h.network.sessions;
+  h.network.sessions = () => pending.promise;
+  const listing = vm.runInContext('pollSessions()', h.context);
+  h.state.messages = [{ role: 'assistant', id: 'new-answer', text: 'Ready.' }];
+  h.sessions[0].replyId = 'new-answer';
+  await vm.runInContext('poll()', h.context);
+  assert.equal(h.tones.length, 2);
+  h.network.state = () => Response.json(other);
+  vm.runInContext("sessionsController.switchTo('session-other')", h.context);
+  await flush();
+  pending.resolve(stale);
+  await listing;
+  h.network.sessions = sessions;
+  await vm.runInContext('pollSessions()', h.context);
+  assert.equal(h.tones.length, 2);
+  assert.equal(h.el('sessions-badge').classes.has('unread'), false);
+  h.sessions[0].replyId = 'next-answer';
+  await vm.runInContext('pollSessions()', h.context);
+  assert.equal(h.tones.length, 4);
+});
+
+test('switching away from an older working Pi preserves the busy-to-idle alert', async () => {
+  const h = await setup();
+  h.document.listeners.pointerdown();
+  h.state.busy = true;
+  await vm.runInContext('poll()', h.context);
+  const other = { ...h.state, handle: 'session-other', sessionId: 'other', instanceId: 'other-instance', busy: false };
+  h.sessions.push(other);
+  h.network.state = () => Response.json(other);
+  vm.runInContext("sessionsController.switchTo('session-other')", h.context);
+  await flush();
+  await vm.runInContext('pollSessions()', h.context);
+  await vm.runInContext('pollSessions()', h.context);
+  assert.equal(h.tones.length, 2);
+  assert.equal(h.el('sessions-badge').classes.has('unread'), true);
+});
+
 test('a background session finishing also announces its reply while the app is open', async () => {
   const h = await setup();
   h.document.listeners.pointerdown();

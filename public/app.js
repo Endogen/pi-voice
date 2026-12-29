@@ -1026,9 +1026,9 @@ globalThis.PiVoicePlayback = (() => {
           ? 'New sessions always run alongside this one, even while Pi is working. Switch back any time. Up to 4 sessions can run at once.'
           : `No session is running. Start a new one${sessionState.stopped.length ? ' or restore one stopped earlier' : ''} to talk to Pi.`;
     }
-    function viewed({ handle, sessionId, instanceId }, replyId) {
+    function viewed({ handle, sessionId, instanceId, busy, pending }, replyId) {
       sessionState.unread.delete(handle);
-      if (handle) lastSeen.set(handle, { sessionId, instanceId, replyId });
+      if (handle) lastSeen.set(handle, { sessionId, instanceId, working: busy || pending, replyId });
     }
     function trackReply(item) {
       const { handle, sessionId, instanceId, replyId } = item;
@@ -1047,15 +1047,26 @@ globalThis.PiVoicePlayback = (() => {
       // Pi can persist a reply before going idle. Hold the last idle baseline.
       lastSeen.set(handle, { sessionId, instanceId, working, replyId: working && same ? previous.replyId : replyId });
     }
+    function updateReplies(list, before) {
+      // A foreground state read can supersede this list while it is in flight.
+      // Keep that newer baseline even if the user has since switched away.
+      const unchanged = (handle) => before.get(handle) === lastSeen.get(handle);
+      for (const item of list) if (unchanged(item.handle)) trackReply(item);
+      for (const handle of before.keys()) {
+        if (!unchanged(handle) || list.some((item) => item.handle === handle)) continue;
+        sessionState.unread.delete(handle);
+        lastSeen.delete(handle);
+      }
+    }
     async function pollSessions() {
       // The host's session/restore UI must work even when the notified worker is gone.
       if (sessionsPolling || !sessionState.sessionsSupported) return;
       sessionsPolling = true;
       try {
+        const before = new Map(lastSeen);
         const result = await api('sessions', { handle: null });
         const list = Array.isArray(result.sessions) ? result.sessions : [];
-        for (const item of list) trackReply(item);
-        for (const handle of lastSeen.keys()) if (!list.some((item) => item.handle === handle)) { sessionState.unread.delete(handle); lastSeen.delete(handle); }
+        updateReplies(list, before);
         sessionState.sessions = list;
         // A list is only a snapshot, never authority to change the displayed Pi.
         // The explicit state request handles a worker that really became unavailable.
