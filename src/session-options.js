@@ -86,7 +86,8 @@
       const capture = target();
       setting = level; thinkingMessage = ''; thinkingError = false; renderThinking();
       try {
-        const result = await request('thinking', { method: 'POST', handle: capture.handle, body: { sessionId: capture.sessionId, level } });
+        const { handle, sessionId, expectedModel } = capture;
+        const result = await request('thinking', { method: 'POST', handle, body: { sessionId, level, expectedModel } });
         if (target().key !== capture.key) return;
         await refresh();
         if (target().key !== capture.key) return;
@@ -112,7 +113,8 @@
       if (!proceed || target().key !== capture.key || compactBlocked() || compacting()) return;
       compactRequest = capture; compactMessage = ''; compactError = false; changed();
       try {
-        await request('compact', { method: 'POST', handle: capture.handle, body: { sessionId: capture.sessionId } });
+        const { handle, sessionId, expectedModel } = capture;
+        await request('compact', { method: 'POST', handle, body: { sessionId, expectedModel } });
         if (target().key !== capture.key) return;
         watched = true;
         await refresh();

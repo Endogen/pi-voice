@@ -712,7 +712,8 @@ globalThis.PiVoicePlayback = (() => {
       const capture = target();
       setting = level; thinkingMessage = ''; thinkingError = false; renderThinking();
       try {
-        const result = await request('thinking', { method: 'POST', handle: capture.handle, body: { sessionId: capture.sessionId, level } });
+        const { handle, sessionId, expectedModel } = capture;
+        const result = await request('thinking', { method: 'POST', handle, body: { sessionId, level, expectedModel } });
         if (target().key !== capture.key) return;
         await refresh();
         if (target().key !== capture.key) return;
@@ -738,7 +739,8 @@ globalThis.PiVoicePlayback = (() => {
       if (!proceed || target().key !== capture.key || compactBlocked() || compacting()) return;
       compactRequest = capture; compactMessage = ''; compactError = false; changed();
       try {
-        await request('compact', { method: 'POST', handle: capture.handle, body: { sessionId: capture.sessionId } });
+        const { handle, sessionId, expectedModel } = capture;
+        await request('compact', { method: 'POST', handle, body: { sessionId, expectedModel } });
         if (target().key !== capture.key) return;
         watched = true;
         await refresh();
@@ -1305,6 +1307,7 @@ function sendBlocked() {
 function autoSendTick(entry) {
   if (autoSend !== entry) return;
   if (!draftMatches(entry)) return cancelAutoSend('Auto-send cancelled. Review the draft, then tap Send.');
+  if (entry.provider !== state.modelSelection?.provider) return cancelAutoSend('Auto-send cancelled. Pi changed providers. Review the model before sending.');
   const left = entry.deadline - Date.now();
   if (left > 0) return waitToSend(entry, `Sending in ${Math.ceil(left / 1000)} s… Tap Edit to review first.`, Math.min(250, left));
   if (!sessionReady()) return cancelAutoSend('Not sent: Pi is not connected. Your transcript is in the draft.');
@@ -1319,9 +1322,9 @@ function autoSendTick(entry) {
 function pendingAction() {
   return sessionOptions.busy ? 'compacting' : modelChanging() ? 'changing models' : 'the current step';
 }
-function scheduleAutoSend(text) {
+function scheduleAutoSend(text, provider) {
   cancelAutoSend();
-  autoSend = { text, sessionId: state.sessionId, handle: state.handle, deadline: Date.now() + autoSendDelay, shown: '' };
+  autoSend = { text, provider, sessionId: state.sessionId, handle: state.handle, deadline: Date.now() + autoSendDelay, shown: '' };
   $('auto-send-edit').hidden = false;
   autoSendTick(autoSend);
 }
@@ -1354,9 +1357,14 @@ const modelPicker = globalThis.PiVoiceModelPicker.create({
   changed: controls, refresh: () => poll({ fresh: true }), notify: notice, confirm: ask, hasImages: () => attachments.length > 0,
 });
 const modelChanging = () => Boolean(state?.modelSwitching || modelPicker.busy);
+function modelTarget() {
+  const session = sessionTarget();
+  const expectedModel = state?.modelSelection;
+  return { ...session, expectedModel, key: JSON.stringify([session.key, expectedModel?.provider, expectedModel?.id]) };
+}
 const sessionOptions = globalThis.PiVoiceSessionOptions.create({
   element: $, createElement: (tag) => document.createElement(tag), request: api,
-  target: sessionTarget,
+  target: modelTarget,
   state: () => state, context: () => modelPicker.context,
   // A thinking level applies to Pi's next request, so it may change mid-task.
   thinkingBlocked: () => !sessionReady() ? 'Connect a ready Pi session first.'
@@ -2065,7 +2073,7 @@ function prepareSubmission(text) {
     // A retry can already be in history, so never wait for a second copy to appear.
     if (!state.busy) optimisticQuestion = { text, imageCount: attachments.length, baseline: JSON.stringify(latestExchange(state.messages)) };
   }
-  const body = { id: pendingMessage.id, text, sessionId: state.sessionId };
+  const body = { id: pendingMessage.id, text, sessionId: state.sessionId, expectedModel: state.modelSelection };
   if (attachments.length) body.images = attachments.map(({ mimeType, data }) => ({ mimeType, data }));
   return body;
 }
@@ -2128,7 +2136,7 @@ function stopRecognition(current) {
 function acceptTranscript(recording) {
   $('draft').value = appendSpeech(recording.base, recording.transcript);
   controls();
-  if ($('auto-send').checked && !attachments.length && !document.hidden && !sheetOpen()) scheduleAutoSend($('draft').value.trim());
+  if ($('auto-send').checked && !attachments.length && !document.hidden && !sheetOpen()) scheduleAutoSend($('draft').value.trim(), recording.provider);
   else notice(attachments.length ? 'Transcript and images ready. Review them, then tap Send.' : 'Transcript ready. Review it, then tap Send to Pi.');
 }
 
@@ -2223,7 +2231,7 @@ async function startSpeech() {
   if (inputBlocked()) return;
   cancelAutoSend();
   playback.stop(); // Never record Pi's own spoken answer into a new prompt.
-  const recording = { base: $('draft').value, sessionId: state.sessionId, transcript: '', error: false, finished: false };
+  const recording = { base: $('draft').value, sessionId: state.sessionId, provider: state.modelSelection?.provider, transcript: '', error: false, finished: false };
   cancelSpeech = false;
   listening = true;
   haptic('toggle');

@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { imageLimits, validateImages } from './image-attachments.mjs';
 import { createApiServer, fail, readJSON } from './transport.mjs';
 import { validId } from './config.mjs';
+import { sameModel, validModelReference } from './models.mjs';
 
 function transcript(stdout) {
   const output = stdout.trim();
@@ -57,6 +58,12 @@ function checkTarget({ headers }, { pid, instanceId }) {
 
 function hasSession(body) {
   return body && typeof body === 'object' && !Array.isArray(body) && typeof body.sessionId === 'string';
+}
+
+function checkModel({ expectedModel }, state) {
+  if (expectedModel === undefined) return; // Older pages only send the session.
+  if (expectedModel !== null && !validModelReference(expectedModel)) throw fail(400, 'Invalid model reference.');
+  if (!sameModel(expectedModel, state.modelSelection)) throw fail(409, 'Pi’s model changed. Review the active model before retrying.');
 }
 
 function occupied(state, listener) {
@@ -125,7 +132,9 @@ async function thinking({ getState, onThinking }, { req, send }) {
   const body = await readJSON(req);
   if (!hasSession(body) || typeof body.level !== 'string') throw fail(400, 'A thinking level and current session ID are required.');
   if (!onThinking) throw fail(501, 'Thinking levels are not installed. Restart Pi after updating.');
-  if (body.sessionId !== getState().sessionId) throw fail(409, 'The Pi session changed. Review it before changing the thinking level.');
+  const state = getState();
+  if (body.sessionId !== state.sessionId) throw fail(409, 'The Pi session changed. Review it before changing the thinking level.');
+  checkModel(body, state);
   send(200, onThinking(body));
 }
 
@@ -136,6 +145,7 @@ async function compact(bridge, { req, send }) {
   if (!onCompact) throw fail(501, 'Compaction is not installed. Restart Pi after updating.');
   const state = getState();
   if (body.sessionId !== state.sessionId) throw fail(409, 'The Pi session changed. Review it before compacting.');
+  checkModel(body, state);
   if (occupied(state, bridge.listener) || state.newSessionAction?.status === 'starting') {
     throw fail(409, 'Finish or stop the current task/recording before compacting.');
   }
@@ -165,6 +175,8 @@ async function prompt({ getState, onPrompt, submissions }, { req, send }) {
     send(200, existing.result);
     return;
   }
+  // An accepted retry above needs no new model request.
+  checkModel(body, state);
   checkPrompt(state, images);
   // onPrompt must enqueue synchronously, so duplicate requests cannot race.
   const result = onPrompt(body.text.trim(), images);

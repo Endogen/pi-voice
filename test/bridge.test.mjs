@@ -488,3 +488,32 @@ test('closing requires the current session, installed controls and a stable mode
   const changing = await setup(t, { getState: () => ({ sessionId: 'session-1', modelSwitching: true }) });
   assert.equal((await changing.request('/api/session/close', { sessionId: 'session-1' })).status, 409);
 });
+
+test('model-dependent actions reject a provider or model changed after the last poll', async (t) => {
+  const local = { provider: 'local', id: 'vision' };
+  const state = { sessionId: 'session-1', modelSelection: local };
+  const calls = [];
+  const h = await setup(t, {
+    getState: () => state,
+    onCompact: () => { calls.push('compact'); return { ok: true }; },
+    onThinking: () => { calls.push('thinking'); return { ok: true }; },
+  });
+  for (const expectedModel of [{ ...local, provider: 'other' }, { ...local, id: 'other' }, null]) {
+    const body = { sessionId: state.sessionId, expectedModel };
+    assert.equal((await h.request('/api/prompt', prompt(body))).status, 409);
+    assert.equal((await h.request('/api/compact', body)).status, 409);
+    assert.equal((await h.request('/api/thinking', { ...body, level: 'high' })).status, 409);
+  }
+  assert.deepEqual(calls, []);
+  assert.deepEqual(h.prompts, []);
+  const body = { sessionId: state.sessionId, expectedModel: local };
+  assert.equal((await h.request('/api/compact', body)).status, 202);
+  assert.equal((await h.request('/api/thinking', { ...body, level: 'high' })).status, 200);
+  assert.deepEqual(calls, ['compact', 'thinking']);
+  assert.equal((await h.request('/api/prompt', prompt(body))).status, 200);
+  state.modelSelection = null;
+  assert.equal((await h.request('/api/prompt', prompt(body))).status, 200, 'A retry still recognizes a previously accepted prompt');
+  assert.equal(h.prompts.length, 1);
+  assert.equal((await h.request('/api/prompt', prompt({ id: 'message-0002', expectedModel: {} }))).status, 400);
+  assert.equal((await h.request('/api/prompt', prompt({ id: 'message-0002', expectedModel: null }))).status, 200);
+});

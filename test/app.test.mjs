@@ -2343,7 +2343,7 @@ test('thinking levels come from Pi, apply to this session only and may change wh
   assert.equal(levels().find((button) => button.attributes['aria-checked'] === 'true').textContent, 'Med');
   h.state.busy = true; await vm.runInContext('poll()', h.context);
   levels().find((button) => button.textContent === 'High').click(); await flush(); await flush();
-  assert.deepEqual(h.requests.filter((entry) => entry.path === '/api/thinking').map((entry) => entry.body), [{ sessionId: 'session-one', level: 'high' }]);
+  assert.deepEqual(h.requests.filter((entry) => entry.path === '/api/thinking').map((entry) => entry.body), [{ sessionId: 'session-one', level: 'high', expectedModel: h.state.modelSelection }]);
   assert.equal(h.el('model-chip-level').textContent, 'High');
   assert.match(h.el('thinking-status').textContent, /High for this session/);
   assert.equal(h.confirmations.length, 0, 'A reversible session setting needs no confirmation');
@@ -2380,7 +2380,7 @@ test('compaction is confirmed, pauses sending, reports its outcome and refreshes
   assert.equal(h.el('context-usage').textContent, '96K of 128K tokens used · 75%');
   h.el('compact').click(); await flush(); await flush();
   assert.match(h.confirmations.at(-1), /Compact this conversation\?/);
-  assert.deepEqual(h.requests.filter((entry) => entry.path === '/api/compact').map((entry) => entry.body), [{ sessionId: 'session-one' }]);
+  assert.deepEqual(h.requests.filter((entry) => entry.path === '/api/compact').map((entry) => entry.body), [{ sessionId: 'session-one', expectedModel: h.state.modelSelection }]);
   assert.equal(h.el('send').disabled, true);
   assert.equal(h.el('draft').readOnly, false, 'Typing continues while Pi compacts');
   assert.equal(h.el('thinking-label').textContent, 'Compacting the conversation…');
@@ -2789,4 +2789,58 @@ test('a transcript completed behind a sheet stays in the draft for manual review
   assert.deepEqual(h.prompts, []);
   assert.equal(h.el('draft').value, 'Final words');
   assert.match(h.el('notice').textContent, /Review/);
+});
+
+test('sending includes the displayed model and keeps the draft on a model conflict', async () => {
+  const h = await setup();
+  h.network.prompt = () => Response.json({ error: 'Pi changed models.' }, { status: 409 });
+  h.el('draft').value = 'For the displayed model only';
+  await vm.runInContext('send()', h.context);
+  assert.deepEqual(h.prompts[0].expectedModel, h.state.modelSelection);
+  assert.equal(h.el('draft').value, 'For the displayed model only');
+  assert.match(h.el('notice').textContent, /changed models/);
+});
+
+test('a provider switch during compaction confirmation requires a fresh decision', async () => {
+  const h = await setup();
+  await openModels(h);
+  h.el('confirm-dialog').onShowModal = undefined;
+  h.el('compact').click();
+  assert.equal(h.el('confirm-dialog').open, true);
+  h.state.modelSelection = { provider: 'another-provider', id: 'test' };
+  await vm.runInContext('poll()', h.context);
+  h.el('confirm-accept').click();
+  await flush();
+  assert.equal(h.requests.some((request) => request.path === '/api/compact'), false);
+});
+
+test('a late thinking-level result cannot claim success for another model', async () => {
+  const h = await setup();
+  await openModels(h);
+  const old = deferred();
+  h.network.thinking = () => old.promise;
+  h.el('thinking-levels').children.at(-1).click();
+  h.state.modelSelection = { provider: 'test', id: 'replacement' };
+  await vm.runInContext('poll()', h.context);
+  old.resolve(Response.json({ ok: true, thinkingLevel: 'high' }));
+  await flush();
+  assert.equal(h.el('model-chip-level').textContent, 'Med');
+  assert.doesNotMatch(h.el('thinking-status').textContent, /High for this session/);
+});
+
+test('switching providers during dictation or the countdown keeps the transcript for review', async () => {
+  for (const stage of ['dictation', 'countdown']) {
+    const h = await setup({ autoSend: true });
+    h.el('microphone').click();
+    h.instances[0].onresult(result('Only for this provider'));
+    if (stage === 'countdown') h.instances[0].onend();
+    h.state.modelSelection = { provider: 'new-provider', id: 'test' };
+    await vm.runInContext('poll()', h.context);
+    if (stage === 'dictation') h.instances[0].onend();
+    await autoSendDue(h);
+    assert.deepEqual(h.prompts, [], stage);
+    assert.equal(h.el('draft').value, 'Only for this provider');
+    assert.equal(h.el('auto-send-edit').hidden, true);
+    assert.match(h.el('notice').textContent, /provider/i);
+  }
 });
