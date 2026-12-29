@@ -2899,3 +2899,64 @@ test('compaction invalidates an in-flight model list with pre-compaction context
   await flush(); await flush();
   assert.match(h.el('context-usage').textContent, /^2K of 128K/);
 });
+
+test('choosing a running session overrides a pending New or Restore without cancelling the worker', async () => {
+  for (const action of ['startNewSession()', 'sessionsController.restoreSession({handle:"restoring-session"})']) {
+    const h = await setup();
+    h.el('draft').value = 'Keep draft';
+    const chosen = { ...h.state, handle: 'chosen-session', instanceId: 'chosen-worker', sessionId: 'chosen-id', title: 'Chosen' };
+    h.sessions.push(chosen);
+    await vm.runInContext(action, h.context);
+    const launch = h.requests.find((r) => ['/api/session/spawn', '/api/session/restore'].includes(r.path));
+    const launched = { ...h.state, handle: 'restoring-session', instanceId: 'late-instance', sessionId: 'late-id', title: 'Late', operationId: launch.body.id };
+    h.network.state = (handle) => Response.json(handle === chosen.handle ? chosen : launched);
+    h.el('open-sessions').click();
+    await flush();
+    h.el('session-list').children[1].children[0].click();
+    await flush();
+    assert.equal(h.el('session-title').textContent, 'Chosen');
+    h.sessions.push(launched);
+    await vm.runInContext('pollSessions()', h.context);
+    await flush();
+    assert.equal(h.el('session-title').textContent, 'Chosen', action);
+    assert.equal(h.el('draft').readOnly, false);
+    assert.equal(h.el('draft').value, 'Keep draft');
+    assert.equal(h.requests.some((r) => r.path === '/api/session/close'), false);
+  }
+});
+
+test('an uncertain host launch response still discovers New and Restore by operation id', async () => {
+  for (const action of ['startNewSession()', 'sessionsController.restoreSession({handle:"restoring-session"})']) {
+    const h = await setup();
+    const launched = { ...h.state, handle: 'restoring-session', instanceId: 'launched-worker', sessionId: 'launched-id', title: 'Launched' };
+    const fetch = h.context.fetch;
+    let attempts = 0;
+    h.context.fetch = async (path, options) => {
+      if (!['/api/session/spawn', '/api/session/restore'].includes(path)) return fetch(path, options);
+      attempts++;
+      launched.operationId = JSON.parse(options.body).id;
+      return Response.json({ error: 'Could not confirm Pi startup.' }, { status: 502 });
+    };
+    await vm.runInContext(action, h.context);
+    assert.equal(h.el('new-session').disabled, true, action);
+    h.sessions.push(launched);
+    h.network.state = (handle) => Response.json(handle === launched.handle ? launched : h.state);
+    await vm.runInContext('pollSessions()', h.context);
+    await flush();
+    assert.equal(h.el('session-title').textContent, 'Launched');
+    assert.equal(h.el('new-session').disabled, false);
+    assert.equal(attempts, 1);
+  }
+});
+
+test('a session that has already stopped during launch releases the composer immediately', async () => {
+  const h = await setup();
+  h.network.spawn = ({ id }) => {
+    h.stopped.push({ operationId: id, handle: 'early-exit', status: 'stopped' });
+    return Response.json({ ok: true }, { status: 202 });
+  };
+  await vm.runInContext('startNewSession()', h.context);
+  assert.equal(h.el('draft').readOnly, false);
+  assert.equal(h.el('new-session').disabled, false);
+  assert.match(h.el('notice').textContent, /stopped/i);
+});

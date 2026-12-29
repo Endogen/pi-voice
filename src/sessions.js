@@ -21,32 +21,52 @@
       const proceed = await confirm({ title: 'Start a new session?', message: 'It runs alongside this one, which keeps running; switch back any time from Sessions. Your unsent draft and images stay in the composer.', confirm: 'Start session' });
       // The answer can take a while: check again that nothing else started.
       if (!proceed || !canStart()) return;
-      const request = { id: crypto.randomUUID(), deadline: Date.now() + 45000 };
+      return launchSession();
+    }
+    function launchError(error, restored) {
+      if (restored) return error.message;
+      if ([404, 501].includes(error.status)) return 'Restart Pi once to run sessions in parallel. Your conversation and draft are kept.';
+      return error.message + ' Your draft is kept.';
+    }
+    function requestLaunch(id, item) {
+      if (item) return api('session/restore', { method: 'POST', body: { id, handle: item.handle }, handle: null });
+      return api('session/spawn', { method: 'POST', body: { id }, handle: currentHandle() || null });
+    }
+    async function launchSession(item) {
+      const restored = Boolean(item);
+      const request = { id: crypto.randomUUID(), deadline: Date.now() + 45000, restored };
       sessionState.spawnRequest = request;
-      notice('Starting a new session…');
+      notice(restored ? 'Restoring the session…' : 'Starting a new session…');
       controls();
       try {
-        await api('session/spawn', { method: 'POST', body: { id: request.id }, handle: currentHandle() || null });
-        await pollSessions();
+        const result = await requestLaunch(request.id, item);
+        if (sessionState.spawnRequest !== request) return;
+        if (typeof result?.id === 'string') request.id = result.id;
+        if (restored) sessionState.stopped = sessionState.stopped.filter((other) => other.handle !== item.handle);
       } catch (error) {
-        if (sessionState.spawnRequest === request && error.status) {
+        if (sessionState.spawnRequest !== request) return;
+        if (error.status && error.status !== 502) {
           sessionState.spawnRequest = undefined;
-          notice([404, 501].includes(error.status) ? 'Restart Pi once to run sessions in parallel. Your conversation and draft are kept.' : `${error.message} Your draft is kept.`, true);
-        } else if (sessionState.spawnRequest === request) {
-          // A lost acknowledgement does not mean the Pi failed to start. Discover
-          // its spawn ID; never repeat POST or launch a duplicate automatically.
-          notice('Checking whether the new session started…');
-          await pollSessions();
+          notice(launchError(error, restored), true);
+          return;
         }
+        // The host can time out after reserving a worker. Discover it by ID
+        // just as for a lost response, without repeating the launch.
+        notice(restored ? 'Checking whether the session was restored…' : 'Checking whether the new session started…');
       } finally { controls(); }
+      await pollSessions();
     }
     function checkSpawn() {
       const request = sessionState.spawnRequest;
       if (!request) return;
-      const failed = [...sessionState.sessions, ...sessionState.stopped].find((item) => item.operationId === request.id && ['failed', 'unavailable'].includes(item.status));
-      if (failed) { sessionState.spawnRequest = undefined; notice(failed.error || 'Pi did not start. Check its terminal.', true); return; }
-      const match = sessionState.sessions.find((item) => item.operationId === request.id && item.status === 'ready');
-      if (match) {
+      const match = [...sessionState.sessions, ...sessionState.stopped].find((item) => item.operationId === request.id);
+      if (match && !['starting', 'ready'].includes(match.status)) {
+        sessionState.spawnRequest = undefined;
+        const reason = match.status === 'stopped' ? 'Pi stopped during startup. Check Sessions.' : 'Pi did not start. Check its terminal.';
+        notice(match.error || reason, true);
+        return;
+      }
+      if (match?.status === 'ready') {
         sessionState.spawnRequest = undefined;
         selectTarget(match.handle);
         notice(request.restored ? 'Session restored.' : 'New session ready. The previous one keeps running under Sessions.');
@@ -95,7 +115,10 @@
       $('sessions-dialog').close();
       // While a switch loads, the session being opened is the one on screen.
       const showing = sessionState.switchPending ? sessionState.targetHandle : currentHandle();
-      if ((handle === showing && !sessionState.notificationTarget) || app().sending || app().preparingImages || sessionStarting()) return;
+      if (app().sending || app().preparingImages || sessionStarting()) return;
+      if (handle === showing && !sessionState.notificationTarget && !sessionState.spawnRequest) return;
+      // The launch continues in the host, but an explicit choice takes priority.
+      sessionState.spawnRequest = undefined;
       haptic('tap');
       finishNotification(false);
       selectTarget(handle);
@@ -107,25 +130,8 @@
       if ((!app().connected && !sessionState.notificationTarget) || sessionState.spawnRequest || app().sending || app().listening) return;
       cancelAutoSend();
       finishNotification(false);
-      const request = { id: crypto.randomUUID(), deadline: Date.now() + 45000, restored: true };
-      sessionState.spawnRequest = request;
       $('sessions-dialog').close();
-      notice('Restoring the session…');
-      controls();
-      try {
-        const result = await api('session/restore', { method: 'POST', body: { id: request.id, handle: item.handle }, handle: null });
-        // A launch already in flight for this conversation is joined, not repeated.
-        if (typeof result?.id === 'string') request.id = result.id;
-        sessionState.stopped = sessionState.stopped.filter((other) => other.handle !== item.handle);
-        await pollSessions();
-      } catch (error) {
-        if (sessionState.spawnRequest === request && error.status) { sessionState.spawnRequest = undefined; notice(error.message, true); }
-        else if (sessionState.spawnRequest === request) {
-          // A lost acknowledgement may still have started Pi: look, never re-post.
-          notice('Checking whether the session was restored…');
-          await pollSessions();
-        }
-      } finally { controls(); }
+      return launchSession(item);
     }
     async function forgetSession(item) {
       try {
