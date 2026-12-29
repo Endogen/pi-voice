@@ -82,7 +82,7 @@ This sets `allow-external-apps=true` in `~/.termux/termux.properties` (after a b
 3. While Pi works, the line above the reply says what it is doing, for example "bash · npm test". Tap **■** to stop Pi's current task.
 4. Tap the **speaker** beside a finished reply to have it read aloud.
 
-Text, speech transcripts and images are sent only when you tap the app’s **Send** button.
+By default, tap **Send** to submit a message. If you enable auto-send, speech transcripts have a two-second countdown for review. Messages with images always require a tap on **Send**.
 
 Return/Enter adds a new line, including on the Android keyboard. Keyboard shortcuts never send the draft.
 
