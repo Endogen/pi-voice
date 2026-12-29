@@ -225,3 +225,35 @@ test('failed durable writes stop lifecycle actions until recovery, before launch
     assert.equal(h.registry.data.entries[handle].status, 'ready');
   }
 });
+
+test('dismissing a failed selection picks a ready worker and survives a restart', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  const failed = randomUUID();
+  h.registry.data.entries[failed] = { handle: failed, status: 'failed' };
+  h.registry.data.selected = failed;
+  await assert.rejects(h.manager.forget(handle), { status: 409 });
+  assert.deepEqual(await h.manager.forget(failed), { ok: true });
+  await h.restart();
+  const snapshot = await h.manager.snapshot();
+  assert.equal(snapshot.selected, handle);
+  assert.deepEqual(snapshot.stopped, []);
+});
+
+test('restart refuses malformed host metadata, ownership, close intents and operation references', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  const entry = h.registry.data.entries[handle];
+  for (const [override, message] of [
+    [{ port: 65536 }, /Unsupported/],
+    [{ selected: randomUUID() }, /Unsupported/],
+    [{ entries: { [handle]: { ...entry, terminal: 'other' } } }, /lifecycle/],
+    [{ entries: { [handle]: { ...entry, status: 'closing' } } }, /lifecycle/],
+    [{ entries: { [handle]: { ...entry, handle: randomUUID() } } }, /lifecycle/],
+    [{ operations: { [randomUUID()]: { kind: 'new:', handle: randomUUID() } } }, /operation/],
+  ]) {
+    await writeFile(join(h.directory, 'host-state.json'), JSON.stringify({ ...h.registry.data, ...override }));
+    await assert.rejects(openRegistry(h.directory), message);
+  }
+});

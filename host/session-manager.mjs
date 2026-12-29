@@ -23,6 +23,11 @@ function compatibleWorker(worker) {
   return worker.protocolVersion === protocolVersion && validId(worker.instanceId) && validId(worker.handle);
 }
 
+// Only a matching host launch record grants lifecycle control over a worker.
+function canUpdate(entry, worker) {
+  return entry.status !== 'closed' && (!entry.managed || entry.instanceId === worker.instanceId);
+}
+
 function updateWorker(entry, worker, compatible) {
   const closing = ['closing', 'close-error'].includes(entry.status);
   if (entry.sessionId !== worker.sessionId) {
@@ -125,10 +130,7 @@ class SessionManager {
     const compatible = compatibleWorker(worker);
     const handle = compatible ? worker.handle : `legacy-${worker.pid}`;
     let entry = this.data.entries[handle];
-    if (entry?.status === 'closed') return;
-    // A worker cannot claim ownership by setting an environment flag. Only a
-    // host launch record matching the instance grants lifecycle capability.
-    if (entry?.managed && entry.instanceId !== worker.instanceId) return;
+    if (entry && !canUpdate(entry, worker)) return;
     entry ||= this.data.entries[handle] = { handle, managed: false };
     updateWorker(entry, worker, compatible);
     await loadRecord(this.directory, entry, worker);

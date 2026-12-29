@@ -223,3 +223,14 @@ test('host model switching is explicit-target, isolated per process, capability-
   assert.equal(untouched.modelSupportsImages, false);
   assert.equal((await h.request('model', { ...body, id: 'different', expectedModel: list.data.current }, first)).status, 409, 'Old model snapshots cannot override a later choice');
 });
+
+test('host rejects unknown, malformed and stale selection requests before changing sessions', async (t) => {
+  const h = await fixture(t);
+  const first = await h.ready();
+  assert.equal((await h.request('session/unknown', {})).status, 404);
+  assert.equal((await h.request('session/select', null)).status, 400);
+  assert.equal((await h.request('session/select', { handle: 'bad' })).status, 400);
+  assert.equal((await h.request('session/forget', { handle: first.handle })).status, 409);
+  assert.equal((await h.request('state', undefined, { ...first, handle: randomUUID() })).status, 410);
+  assert.equal((await h.request('state')).data.handle, first.handle);
+});
