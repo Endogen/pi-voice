@@ -841,13 +841,22 @@ function renderMessages(messages) {
     return article;
   }));
 }
+function unavailableNotification(message) {
+  // Keep the tap pending for a retry without displaying an unrelated conversation.
+  connected = true;
+  offline = false;
+  reconnectOnFailure = false;
+  sessionState.switchPending = false;
+  $('connection').classList.toggle('disconnected', false);
+  if (!sessionState.spawnRequest) notice(message, true);
+}
 const poll = globalThis.PiVoicePolling.create({
   capture: () => ({ handle: sessionState.targetHandle, version: sessionState.selectionVersion }),
   isCurrent: (capture) => capture.version === sessionState.selectionVersion,
   load: (capture) => api('state', { handle: capture.handle }),
   apply(next) {
     if (sessionState.notificationTarget?.started && (next.handle !== sessionState.notificationTarget.handle || (sessionState.notificationTarget.sessionId && next.sessionId !== sessionState.notificationTarget.sessionId))) {
-      throw new Error('That notification belongs to a different conversation. Open Sessions to find or restore the original.');
+      return unavailableNotification('That notification belongs to a different conversation. Open Sessions to find or restore the original.');
     }
     if (!sessionState.targetHandle && next.handle) sessionState.targetHandle = next.handle;
     const userSwitch = sessionState.switchPending;
@@ -855,17 +864,14 @@ const poll = globalThis.PiVoicePolling.create({
     const wasConnected = connected;
     const changed = state && (state.sessionId !== next.sessionId || state.instanceId !== next.instanceId);
     const replaced = changed && !state.empty && !userSwitch;
-    if (optimisticQuestion) {
-      const latest = latestExchange(next.messages);
-      const isOurQuestion = latest.question?.text === optimisticQuestion.text && (latest.question?.imageCount || 0) === optimisticQuestion.imageCount && JSON.stringify(latest.question) !== optimisticQuestion.baseline;
-      // Once Pi persists our question, its busy/pending state is authoritative.
-      // A stopped or failed task may settle without any assistant reply.
-      if (changed || isOurQuestion) optimisticQuestion = undefined;
-    }
+    // A terminal follow-up can overtake our question between polls. The preview
+    // only fills the gap until Pi's history advances.
+    const latest = latestExchange(next.messages);
+    if (optimisticQuestion && (changed || JSON.stringify(latest) !== optimisticQuestion.baseline)) optimisticQuestion = undefined;
     // A reply counts once the session is idle again with a different answer
     // than when it was last idle. Pi may store the final message while still
     // busy, so consecutive polls are not compared. Switches only set a baseline.
-    const lastReply = latestExchange(next.messages).answer;
+    const lastReply = latest.answer;
     const answer = lastReply?.stopReason || !lastReply?.text?.trim() ? null : lastReply.id;
     const sameSession = state && !changed && !userSwitch && state.handle === next.handle;
     const idle = !next.busy && !next.pending;
@@ -910,13 +916,7 @@ const poll = globalThis.PiVoicePolling.create({
     // A missing notification target is not a host outage. Keep the requested
     // identity pending, but let the user create a session even if none remain.
     if (sessionState.notificationTarget?.started && [410, 502].includes(error.status)) {
-      connected = true;
-      offline = false;
-      reconnectOnFailure = false;
-      sessionState.switchPending = false;
-      $('connection').classList.toggle('disconnected', false);
-      if (!sessionState.spawnRequest) notice('The notified conversation is unavailable. Open Sessions to restore it or start a new one.', true);
-      return;
+      return unavailableNotification('The notified conversation is unavailable. Open Sessions to restore it or start a new one.');
     }
     connected = false;
     offline = true;
@@ -951,7 +951,7 @@ function prepareSubmission(text) {
   if (pendingMessage?.key !== key) {
     pendingMessage = { key, id: crypto.randomUUID() };
     // A retry can already be in history, so never wait for a second copy to appear.
-    if (!state.busy) optimisticQuestion = { text, imageCount: attachments.length, baseline: JSON.stringify(latestExchange(state.messages).question) };
+    if (!state.busy) optimisticQuestion = { text, imageCount: attachments.length, baseline: JSON.stringify(latestExchange(state.messages)) };
   }
   const body = { id: pendingMessage.id, text, sessionId: state.sessionId };
   if (attachments.length) body.images = attachments.map(({ mimeType, data }) => ({ mimeType, data }));

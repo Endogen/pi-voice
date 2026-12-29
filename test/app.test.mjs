@@ -2619,3 +2619,36 @@ test('Stop sends the observed run identity when supported by Pi', async () => {
   const request = h.requests.find((r) => r.path === '/api/abort');
   assert.deepEqual(request.body, { sessionId: h.state.sessionId, runId: 'running-task' });
 });
+
+test('a later terminal question supersedes a pending question even when Pi persisted both between polls', async () => {
+  const h = await setup();
+  h.el('draft').value = 'From the app';
+  await vm.runInContext('send()', h.context);
+  assert.equal(h.el('thinking').hidden, false);
+  h.state.messages = [
+    { id: 'm1', role: 'user', text: 'From the app' },
+    { id: 'm2', role: 'assistant', text: 'First answer' },
+    { id: 'm3', role: 'user', text: 'From the terminal' },
+    { id: 'm4', role: 'assistant', text: 'Latest answer' },
+  ];
+  await vm.runInContext('poll()', h.context);
+  assert.equal(h.el('latest-question').textContent, 'From the terminal');
+  assert.match(h.el('latest-answer').innerHTML, /Latest answer/);
+  assert.equal(h.el('thinking').hidden, true);
+  assert.equal(h.el('abort').hidden, true);
+});
+
+test('a stale notification leaves the host connected and allows starting a new session', async () => {
+  const h = await setup({ native: true });
+  const next = notificationSession(h, 'session-300', 'replacement-conversation');
+  h.context.window.__piVoiceOpenSession(next.handle, 'original-conversation');
+  await flush();
+  assert.match(h.el('notice').textContent, /different conversation/);
+  assert.equal(h.el('reconnect').hidden, true);
+  assert.equal(h.el('new-session').disabled, false);
+  assert.equal(h.el('send').disabled, true);
+  assert.equal(h.el('draft').readOnly, false);
+  await vm.runInContext('startNewSession()', h.context);
+  const spawn = h.requests.find((r) => r.path === '/api/session/spawn');
+  assert.equal(spawn.handle, undefined);
+});
