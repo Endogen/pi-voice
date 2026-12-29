@@ -66,10 +66,14 @@
         identity = capture.key; setting = undefined; compactRequest = undefined; watched = undefined;
         thinkingMessage = ''; thinkingError = false; compactMessage = ''; compactError = false;
       }
-      // Report how a compaction ended only if this page saw it running.
+      // Wait for the post-request poll. An older poll can still carry the
+      // previous compaction's result, even after the POST was accepted.
       const outcome = state()?.compaction;
-      if (outcome?.status === 'running') watched = true;
-      else if (watched && outcome) {
+      if (outcome?.status === 'running') {
+        watched = {};
+        compactError = false;
+        compactMessage = '';
+      } else if (!compactRequest && watched && outcome && watched.previous !== JSON.stringify(outcome)) {
         watched = undefined;
         compactError = outcome.status === 'error';
         compactMessage = outcome.status === 'done' ? `Conversation compacted${outcome.tokensBefore ? ` from about ${tokens(outcome.tokensBefore)} tokens` : ''}.`
@@ -111,12 +115,13 @@
         confirm: 'Compact',
       });
       if (!proceed || target().key !== capture.key || compactBlocked() || compacting()) return;
+      const previous = JSON.stringify(state()?.compaction);
       compactRequest = capture; compactMessage = ''; compactError = false; changed();
       try {
         const { handle, sessionId, expectedModel } = capture;
         await request('compact', { method: 'POST', handle, body: { sessionId, expectedModel } });
         if (target().key !== capture.key) return;
-        watched = true;
+        watched = { previous };
         await refresh();
       } catch (failure) {
         if (target().key !== capture.key) return;

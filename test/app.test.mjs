@@ -2844,3 +2844,58 @@ test('switching providers during dictation or the countdown keeps the transcript
     assert.match(h.el('notice').textContent, /provider/i);
   }
 });
+
+test('a late poll cannot report an earlier compaction result for a new request', async () => {
+  const h = await setup();
+  h.state.compaction = { status: 'error', error: 'Old failure', ended: 1 };
+  await vm.runInContext('poll()', h.context);
+  await openModels(h);
+  const old = Response.json(h.state);
+  const pending = deferred();
+  h.network.state = () => pending.promise;
+  const polling = vm.runInContext('poll()', h.context);
+  h.network.compact = () => {
+    h.state.compaction = { status: 'done', tokensBefore: 50000, ended: 2 };
+    return Response.json({ ok: true }, { status: 202 });
+  };
+  h.el('compact').click();
+  await flush();
+  h.network.state = () => Response.json(h.state);
+  pending.resolve(old);
+  await polling; await flush(); await flush();
+  assert.match(h.el('compact-status').textContent, /compacted from about 50K/);
+  assert.match(h.el('notice').textContent, /compacted from about 50K/);
+  assert.equal(h.el('compact-status').classes.has('error'), false);
+});
+
+test('a failed model refresh cannot leave stale models appearing selectable', async () => {
+  const h = await setup();
+  await openModels(h);
+  assert.equal(modelRows(h).length, 2);
+  const models = h.network.models;
+  h.network.models = () => Response.json({ error: 'Registry unavailable' }, { status: 502 });
+  h.el('model-refresh').click();
+  await flush();
+  assert.match(h.el('model-status').textContent, /Registry unavailable/);
+  assert.equal(modelRows(h).length, 0);
+  h.network.models = models;
+  h.el('model-refresh').click();
+  await flush();
+  assert.equal(modelRows(h).length, 2);
+});
+
+test('compaction invalidates an in-flight model list with pre-compaction context usage', async () => {
+  const h = await setup();
+  const first = deferred();
+  h.network.models = () => first.promise;
+  await openModels(h);
+  h.el('compact').click();
+  await flush(); await flush();
+  const list = (contextTokens) => Response.json({ sessionId: h.state.sessionId, current: h.state.modelSelection, models: h.models, contextTokens });
+  h.network.models = () => list(2000);
+  h.state.compaction = { status: 'done', tokensBefore: 96000, ended: 2 };
+  await vm.runInContext('poll()', h.context);
+  first.resolve(list(96000));
+  await flush(); await flush();
+  assert.match(h.el('context-usage').textContent, /^2K of 128K/);
+});

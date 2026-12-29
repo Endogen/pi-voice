@@ -544,7 +544,7 @@ globalThis.PiVoicePlayback = (() => {
       syncIdentityOnly();
       if (loading || operation || accepted || state()?.modelSwitchingSupported !== true || !target().handle) return;
       const capture = target();
-      loading = capture; loadFailed = false; setMessage(''); render();
+      loading = capture; loadFailed = false; data = undefined; setMessage(''); renderList(); render();
       try {
         const result = await request('models', { handle: capture.handle });
         if (!isCurrent(capture) || loading !== capture) return;
@@ -605,10 +605,16 @@ globalThis.PiVoicePlayback = (() => {
         if (isCurrent(capture) && operation === model) { operation = undefined; renderList(); changed(); render(); }
       }
     }
-    $('model-refresh').addEventListener('click', () => { data = undefined; void load(); });
+    $('model-refresh').addEventListener('click', () => { void load(); });
     $('model-filter').addEventListener('input', renderList);
     return {
-      sync, open: load, reload: () => { if (!loading && !changing()) { data = undefined; void load(); } },
+      sync, open: load,
+      reload() {
+        // A pre-compaction response can no longer describe the current context.
+        if (changing()) return;
+        loading = undefined;
+        void load();
+      },
       get busy() { return Boolean(operation || accepted); },
       get loading() { return Boolean(loading); },
       // For the context section: the last list response and the active model's limits.
@@ -692,10 +698,14 @@ globalThis.PiVoicePlayback = (() => {
         identity = capture.key; setting = undefined; compactRequest = undefined; watched = undefined;
         thinkingMessage = ''; thinkingError = false; compactMessage = ''; compactError = false;
       }
-      // Report how a compaction ended only if this page saw it running.
+      // Wait for the post-request poll. An older poll can still carry the
+      // previous compaction's result, even after the POST was accepted.
       const outcome = state()?.compaction;
-      if (outcome?.status === 'running') watched = true;
-      else if (watched && outcome) {
+      if (outcome?.status === 'running') {
+        watched = {};
+        compactError = false;
+        compactMessage = '';
+      } else if (!compactRequest && watched && outcome && watched.previous !== JSON.stringify(outcome)) {
         watched = undefined;
         compactError = outcome.status === 'error';
         compactMessage = outcome.status === 'done' ? `Conversation compacted${outcome.tokensBefore ? ` from about ${tokens(outcome.tokensBefore)} tokens` : ''}.`
@@ -737,12 +747,13 @@ globalThis.PiVoicePlayback = (() => {
         confirm: 'Compact',
       });
       if (!proceed || target().key !== capture.key || compactBlocked() || compacting()) return;
+      const previous = JSON.stringify(state()?.compaction);
       compactRequest = capture; compactMessage = ''; compactError = false; changed();
       try {
         const { handle, sessionId, expectedModel } = capture;
         await request('compact', { method: 'POST', handle, body: { sessionId, expectedModel } });
         if (target().key !== capture.key) return;
-        watched = true;
+        watched = { previous };
         await refresh();
       } catch (failure) {
         if (target().key !== capture.key) return;

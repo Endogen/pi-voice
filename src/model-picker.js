@@ -124,7 +124,7 @@
       syncIdentityOnly();
       if (loading || operation || accepted || state()?.modelSwitchingSupported !== true || !target().handle) return;
       const capture = target();
-      loading = capture; loadFailed = false; setMessage(''); render();
+      loading = capture; loadFailed = false; data = undefined; setMessage(''); renderList(); render();
       try {
         const result = await request('models', { handle: capture.handle });
         if (!isCurrent(capture) || loading !== capture) return;
@@ -185,10 +185,16 @@
         if (isCurrent(capture) && operation === model) { operation = undefined; renderList(); changed(); render(); }
       }
     }
-    $('model-refresh').addEventListener('click', () => { data = undefined; void load(); });
+    $('model-refresh').addEventListener('click', () => { void load(); });
     $('model-filter').addEventListener('input', renderList);
     return {
-      sync, open: load, reload: () => { if (!loading && !changing()) { data = undefined; void load(); } },
+      sync, open: load,
+      reload() {
+        // A pre-compaction response can no longer describe the current context.
+        if (changing()) return;
+        loading = undefined;
+        void load();
+      },
       get busy() { return Boolean(operation || accepted); },
       get loading() { return Boolean(loading); },
       // For the context section: the last list response and the active model's limits.
