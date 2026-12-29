@@ -55,3 +55,14 @@ test('wake commands report missing or refused tools and recover with a working p
   assert.equal((await wake.setEnabled(true)).active, true);
   assert.equal((await wake.close()).active, false);
 });
+
+test('only the private tmux socket and a recognized session are attachable', async (t) => {
+  const { detectTerminal } = await import('../extension.mjs');
+  const tmux = join(await termux(t), 'bin/tmux');
+  const pane = { TMUX: '/tmp/pi-voice-native,123,0', TMUX_PANE: '%2' };
+  await writeFile(tmux, '#!/bin/sh\ntest "$6" = "%2" || exit 1\necho pi-voice-0123abcd\n', { mode: 0o700 });
+  assert.deepEqual(await detectTerminal(pane), { session: 'pi-voice-0123abcd' });
+  assert.deepEqual(await detectTerminal({ ...pane, TMUX: '/tmp/default,123,0' }), {});
+  await writeFile(tmux, '#!/bin/sh\necho other\n');
+  assert.deepEqual(await detectTerminal(pane), {});
+});

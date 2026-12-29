@@ -101,6 +101,17 @@ async function listen(server, port, fallbackPorts) {
   }
 }
 
+async function dispatch({ origin, token, serveAssets, handle }, req, res, send) {
+  const path = requestPath(req, origin);
+  if (serveAssets && req.method === 'GET' && assets.has(path)) {
+    await serveAsset(path, res);
+    return;
+  }
+  if (!path.startsWith('/api/')) throw fail(404, 'Not found.');
+  if (!authenticated(req, token)) throw fail(401, 'Open the app using /voice in Pi to connect securely.');
+  await handle({ req, res, path, send });
+}
+
 /** Common authenticated loopback boundary for the host and worker APIs. */
 export async function createApiServer({ token, port = 0, fallbackPorts = false, serveAssets = false, handle, onClose }) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('A strong voice bridge token is required.');
@@ -114,14 +125,7 @@ export async function createApiServer({ token, port = 0, fallbackPorts = false, 
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     try {
       if (closing) throw fail(503, 'Service is stopping. Reconnect in a moment.');
-      const path = requestPath(req, origin);
-      if (serveAssets && req.method === 'GET' && assets.has(path)) {
-        await serveAsset(path, res);
-        return;
-      }
-      if (!path.startsWith('/api/')) throw fail(404, 'Not found.');
-      if (!authenticated(req, token)) throw fail(401, 'Open the app using /voice in Pi to connect securely.');
-      await handle({ req, res, path, send });
+      await dispatch({ origin, token, serveAssets, handle }, req, res, send);
     } catch (error) {
       send(error.status || 500, { error: error.status ? error.message : 'Pi Voice service error. Check Termux.' });
     }

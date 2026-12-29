@@ -468,3 +468,23 @@ test('thinking and compaction routes are session-scoped, validated and serialize
   assert.equal((await h.request('/api/thinking', { sessionId: 'session-1', level: 'low' }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal(thinking.length, 1);
 });
+
+test('reconnect discards malformed retry entries and unconfirmed results', async (t) => {
+  const digest = '0'.repeat(64);
+  const accepted = { digest, result: { ok: true } };
+  const { bridge } = await setup(t, { retries: [
+    null, [], [1, accepted], ['a'.repeat(201), accepted], ['missing'], ['invalid', { ...accepted, digest: 'bad' }],
+    ['unconfirmed', { digest }], ['failed', { digest, result: { ok: false } }], ['a'.repeat(200), accepted],
+  ] });
+  assert.deepEqual(bridge.retryState(), [['a'.repeat(200), accepted]]);
+});
+
+test('closing requires the current session, installed controls and a stable model', async (t) => {
+  const { request } = await setup(t);
+  for (const body of [null, {}, { sessionId: 'stale' }]) {
+    assert.equal((await request('/api/session/close', body)).status, 409);
+  }
+  assert.equal((await request('/api/session/close', { sessionId: 'session-1' })).status, 501);
+  const changing = await setup(t, { getState: () => ({ sessionId: 'session-1', modelSwitching: true }) });
+  assert.equal((await changing.request('/api/session/close', { sessionId: 'session-1' })).status, 409);
+});

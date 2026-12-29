@@ -8,6 +8,7 @@ import { writeRecord } from '../running.mjs';
 
 // These mocked Pi contexts are not panes in the reviewer's actual terminal.
 // Node runs this test file in its own process; don't inherit a native tmux pane.
+delete process.env.PI_VOICE_MANAGED_ID;
 delete process.env.TMUX;
 delete process.env.TMUX_PANE;
 const temp = await mkdtemp(join(tmpdir(), 'pi-voice-test-'));
@@ -387,9 +388,6 @@ test('a finished run with a new reply alerts the app once; runs without one do n
 });
 
 test('closing a managed worker aborts its task; host retains ownership of recovery decisions', async (t) => {
-  process.env.PI_VOICE_MANAGED_ID = 'managed-session-1';
-  const { default: installSpawned } = await import('../extension.mjs?spawned');
-  delete process.env.PI_VOICE_MANAGED_ID;
   const sessionFile = join(temp, 'closing.jsonl');
   await (await import('node:fs/promises')).writeFile(sessionFile, '{}\n');
   const events = new Map();
@@ -401,8 +399,10 @@ test('closing a managed worker aborts its task; host retains ownership of recove
     abort: () => { calls.push('abort'); busy = false; }, shutdown: () => calls.push('shutdown'),
     sessionManager: { getSessionFile: () => sessionFile, getSessionId: () => 'closing', getSessionName: () => 'Closing', getBranch: () => [] },
   };
-  installSpawned({ on: (name, handler) => events.set(name, handler), registerFlag() {}, getFlag: () => false, registerCommand() {}, sendUserMessage() {} },
+  process.env.PI_VOICE_MANAGED_ID = 'managed-session-1';
+  install({ on: (name, handler) => events.set(name, handler), registerFlag() {}, getFlag: () => false, registerCommand() {}, sendUserMessage() {} },
     { wakeLock: { status: () => ({ active: false }), setEnabled: async () => ({}), close: async () => {} } });
+  delete process.env.PI_VOICE_MANAGED_ID;
   await events.get('session_start')({ reason: 'startup' }, ctx);
   t.after(() => events.get('session_shutdown')({ reason: 'quit' }, ctx));
   const ep = JSON.parse(await readFile(join(stateDir, 'endpoints', `${process.pid}.json`), 'utf8'));
@@ -514,4 +514,24 @@ test('compaction runs once in the background, pauses prompts, reports its outcom
   runs[2].onComplete({ tokensBefore: 1 });
   assert.deepEqual([(await state()).compaction.status, (await state()).compaction.error], ['error', 'Nothing to compact (session too small)'], 'Only the first outcome counts');
   assert.equal(h.sent.length, 0);
+});
+
+test('unnamed sessions show the first real question and reflect model changes on the next poll', async (t) => {
+  const h = harness();
+  h.ctx.sessionManager.getSessionName = () => '';
+  h.branch.unshift({ type: 'label' }, { type: 'message', message: { role: 'user', content: '   ' } });
+  h.ctx.model.name = 'A'.repeat(250);
+  await h.events.get('session_start')({ reason: 'startup' }, h.ctx);
+  t.after(() => h.events.get('session_shutdown')({ reason: 'quit' }, h.ctx));
+  const ep = await endpoint();
+  const state = async () => (await fetch(ep.origin + '/api/state', { headers: { Authorization: 'Bearer ' + ep.token } })).json();
+  const first = await state();
+  assert.equal(first.title, 'Existing session');
+  assert.equal(first.modelName, 'A'.repeat(200));
+  h.ctx.model = undefined;
+  h.branch.length = 0;
+  const empty = await state();
+  assert.equal(empty.title, 'New session');
+  assert.equal(empty.model, 'No model selected');
+  assert.equal(empty.modelSupportsImages, false);
 });
