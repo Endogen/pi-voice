@@ -37,45 +37,67 @@ final class ReplySpeaker {
     void speak(String request, String value, String locale, String engineChoice) {
         stop();
         if (disposed) return;
-        // A different engine needs a new TextToSpeech instance.
-        if (!java.util.Objects.equals(engineChoice, enginePackage)) { closeEngine(); enginePackage = engineChoice; }
-        if (enginePackage != null && !SpeechEngines.installedSynthesizer(context, enginePackage)) {
+        if (!selectEngine(engineChoice)) {
             if (request != null) { events.emit(request, "error", "engine"); events.emit(request, "end", ""); }
             return;
         }
-        if (request == null || !request.matches("[a-fA-F0-9-]{36}") || value == null || value.trim().isEmpty() || value.length() > 32000) {
+        if (!validRequest(request, value)) {
             if (request != null) events.emit(request, "error", "text-limit");
             return;
         }
         id = request; text = value;
         language = locale != null && locale.matches("[a-zA-Z0-9-]{2,35}") ? locale : "en-US";
+        prepareEngine();
+    }
+
+    private boolean selectEngine(String choice) {
+        if (!java.util.Objects.equals(choice, enginePackage)) {
+            closeEngine();
+            enginePackage = choice;
+        }
+        return enginePackage == null || SpeechEngines.installedSynthesizer(context, enginePackage);
+    }
+
+    private static boolean validRequest(String request, String value) {
+        return request != null && request.matches("[a-fA-F0-9-]{36}")
+            && value != null && !value.trim().isEmpty() && value.length() <= 32000;
+    }
+
+    private void prepareEngine() {
         if (engine != null && ready) { begin(); return; }
-        watchdog(request, 15000);
+        watchdog(id, 15000);
         if (engine != null) return; // Initialization is already in flight.
         final int attempt = ++generation;
         try {
             // Post even an immediate failure: the constructor may invoke onInit
             // before the engine field has been assigned.
-            TextToSpeech.OnInitListener initialized = status -> handler.post(() -> {
-                if (disposed || generation != attempt) return;
-                ready = status == TextToSpeech.SUCCESS;
-                if (!ready) { fail("unavailable"); closeEngine(); return; }
-                engine.setAudioAttributes(attributes);
-                engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    @Override public void onStart(String utterance) { handler.post(() -> {
-                        if (owns(utterance)) { watchdog(id, 180000); events.emit(id, "progress", ""); }
-                    }); }
-                    @Override public void onDone(String utterance) { handler.post(() -> {
-                        if (owns(utterance) && utterance.equals(lastUtterance)) stop();
-                    }); }
-                    @Override public void onError(String utterance) { handler.post(() -> {
-                        if (owns(utterance)) { fail("unavailable"); closeEngine(); }
-                    }); }
-                });
-                begin();
-            });
+            TextToSpeech.OnInitListener initialized = status -> handler.post(() -> engineReady(attempt, status));
             engine = enginePackage == null ? new TextToSpeech(context, initialized) : new TextToSpeech(context, initialized, enginePackage);
-        } catch (RuntimeException error) { fail("unavailable"); closeEngine(); }
+        } catch (RuntimeException error) { unavailable(); }
+    }
+
+    private void engineReady(int attempt, int status) {
+        if (disposed || generation != attempt) return;
+        ready = status == TextToSpeech.SUCCESS;
+        if (!ready) { unavailable(); return; }
+        engine.setAudioAttributes(attributes);
+        engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String utterance) { handler.post(() -> {
+                if (owns(utterance)) { watchdog(id, 180000); events.emit(id, "progress", ""); }
+            }); }
+            @Override public void onDone(String utterance) { handler.post(() -> {
+                if (owns(utterance) && utterance.equals(lastUtterance)) stop();
+            }); }
+            @Override public void onError(String utterance) { handler.post(() -> {
+                if (owns(utterance)) unavailable();
+            }); }
+        });
+        begin();
+    }
+
+    private void unavailable() {
+        fail("unavailable");
+        closeEngine();
     }
 
     private boolean owns(String utterance) { return id != null && utterance != null && utterance.startsWith(id + "/"); }
@@ -87,21 +109,25 @@ final class ReplySpeaker {
             if (available < 0) { fail("language"); return; }
             if (audio == null || audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { fail("audio-busy"); return; }
             focusHeld = true;
-            List<String> parts = SpeechText.chunks(text, Math.min(1000, TextToSpeech.getMaxSpeechInputLength()));
-            lastUtterance = id + "/" + (parts.size() - 1);
-            watchdog(id, 180000);
-            events.emit(id, "start", "");
-            for (int i = 0; i < parts.size(); i++) {
-                if (engine.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, id + "/" + i) == TextToSpeech.ERROR) {
-                    fail("unavailable"); closeEngine(); return;
-                }
+            queueSpeech();
+        } catch (RuntimeException error) { unavailable(); }
+    }
+
+    private void queueSpeech() {
+        List<String> parts = SpeechText.chunks(text, Math.min(1000, TextToSpeech.getMaxSpeechInputLength()));
+        lastUtterance = id + "/" + (parts.size() - 1);
+        watchdog(id, 180000);
+        events.emit(id, "start", "");
+        for (int i = 0; i < parts.size(); i++) {
+            if (engine.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, id + "/" + i) == TextToSpeech.ERROR) {
+                unavailable(); return;
             }
-        } catch (RuntimeException error) { fail("unavailable"); closeEngine(); }
+        }
     }
 
     private void watchdog(String request, long delay) {
         if (timeout != null) handler.removeCallbacks(timeout);
-        timeout = () -> { if (request.equals(id)) { fail("unavailable"); closeEngine(); } };
+        timeout = () -> { if (request.equals(id)) unavailable(); };
         handler.postDelayed(timeout, delay);
     }
 

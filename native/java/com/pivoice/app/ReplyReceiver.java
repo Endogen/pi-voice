@@ -20,7 +20,10 @@ public final class ReplyReceiver extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction())) return;
-        SharedPreferences prefs = Prefs.get(context);
+        handleReply(context, intent, Prefs.get(context));
+    }
+
+    private void handleReply(Context context, Intent intent, SharedPreferences prefs) {
         int version = intent.getIntExtra("version", 0);
         if (version != 2 && version != 3) return;
         String handle = intent.getStringExtra("handle");
@@ -32,6 +35,11 @@ public final class ReplyReceiver extends BroadcastReceiver {
         if (!ReplyAlerts.verify(prefs.getString(Prefs.TOKEN, null), intent.getStringExtra("signature"), handle, sessionId, pid, time, title, text, System.currentTimeMillis())) return;
         // While the app is open the page plays its own chime and haptics.
         if (MainActivity.inForeground() || !prefs.getBoolean(Prefs.NOTIFY, true)) return;
+        showNotification(context, prefs, handle, sessionId, time, title, text);
+    }
+
+    private void showNotification(Context context, SharedPreferences prefs, String handle, String sessionId,
+                                  long time, String title, String text) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null) return;

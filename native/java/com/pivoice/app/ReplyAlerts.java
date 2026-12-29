@@ -28,15 +28,28 @@ final class ReplyAlerts {
         } catch (Exception error) { return null; }
     }
 
+    private static boolean hexDigest(String value) {
+        return value != null && value.matches("[a-f0-9]{64}");
+    }
+
+    private static boolean validSender(String handle, String sessionId, int pid) {
+        return pid > 0 && SessionOpenRequest.validHandle(handle)
+            && (sessionId == null || SessionOpenRequest.validSessionId(sessionId));
+    }
+
+    private static boolean validContent(String title, String text) {
+        return title != null && text != null && title.length() <= MAX_TITLE && text.length() <= MAX_TEXT;
+    }
+
     /** Only the extension holding this app's bridge token can raise a notification. */
     static boolean verify(String token, String signature, String handle, int pid, long time, String title, String text, long now) {
         return verify(token, signature, handle, null, pid, time, title, text, now);
     }
 
     static boolean verify(String token, String signature, String handle, String sessionId, int pid, long time, String title, String text, long now) {
-        if (sessionId != null && !SessionOpenRequest.validSessionId(sessionId)) return false;
-        if (token == null || !token.matches("[a-f0-9]{64}") || signature == null || !signature.matches("[a-f0-9]{64}")) return false;
-        if (handle == null || !handle.matches("[a-zA-Z0-9-]{8,80}") || pid < 1 || title == null || text == null || title.length() > MAX_TITLE || text.length() > MAX_TEXT) return false;
+        if (!validSender(handle, sessionId, pid)) return false;
+        if (!hexDigest(token) || !hexDigest(signature)) return false;
+        if (!validContent(title, text)) return false;
         if (Math.abs(now - time) > MAX_AGE_MS) return false;
         String expected = signature(token, handle, sessionId, pid, time, title, text);
         return expected != null && MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII), signature.getBytes(StandardCharsets.US_ASCII));
