@@ -25,6 +25,12 @@ async function enableSettings({ contents, directory, path, prefix, exec, log }) 
   log('This enables the Termux external-command interface. Only grant RUN_COMMAND to trusted apps: it is a broad shell permission.');
 }
 
+function showSettings(contents, log) {
+  const value = [...contents.matchAll(/^[\t ]*allow-external-apps[\t ]*=[\t ]*([^\r\n]*)/gm)].at(-1)?.[1].trim();
+  log(`Termux external commands: ${value === 'true' ? 'enabled' : 'disabled/default'}. Settings were not changed.`);
+  log('To enable the required interface explicitly: node native/setup.mjs --enable');
+}
+
 export async function setupNative(args, {
   home = homedir(), prefix = process.env.PREFIX || '/data/data/com.termux/files/usr',
   exec = promisify(execFile), log = console.log,
@@ -36,9 +42,7 @@ export async function setupNative(args, {
   if (args.includes('--enable')) {
     await enableSettings({ contents, directory, path, prefix, exec, log });
   } else {
-    const value = [...contents.matchAll(/^[\t ]*allow-external-apps[\t ]*=[\t ]*([^\r\n]*)/gm)].at(-1)?.[1].trim();
-    log(`Termux external commands: ${value === 'true' ? 'enabled' : 'disabled/default'}. Settings were not changed.`);
-    log('To enable the required interface explicitly: node native/setup.mjs --enable');
+    showSettings(contents, log);
   }
   if (args.includes('--install')) {
     const apk = fileURLToPath(new URL('out/pi-voice.apk', import.meta.url));

@@ -612,71 +612,106 @@ function setAttachments(next) {
   $('attachments').hidden = !attachments.length;
   $('image-hint').hidden = !attachments.length;
 }
+function drawImage(bitmap, canvas) {
+  if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > imageLimits.maxPixels) throw new Error('Image is too large to process safely (maximum 40 megapixels).');
+  const scale = Math.min(1, imageLimits.maxEdge / Math.max(bitmap.width, bitmap.height));
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) throw new Error('Image processing is unavailable. Update Android System WebView.');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+}
+
+async function encodeImage(canvas, file) {
+  // Re-encoding strips original metadata and keeps uploads small. Transparent
+  // pixels become white; JPEG/PNG/WebP inputs all use JPEG on the wire.
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  if (!blob || blob.type !== 'image/jpeg') throw new Error('Could not prepare this image. Try a smaller file.');
+  if (blob.size > imageLimits.maxImageBytes) throw new Error('Prepared image exceeds 3 MiB. Crop it or choose a smaller image.');
+  const preview = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Could not read this image. Try selecting it again.'));
+    reader.readAsDataURL(blob);
+  });
+  if (typeof preview !== 'string' || !preview.startsWith('data:image/jpeg;base64,')) throw new Error('Could not encode this image.');
+  return { name: String(file.name || 'Image').slice(0, 120), size: blob.size, mimeType: 'image/jpeg', data: preview.slice(preview.indexOf(',') + 1), preview };
+}
+
 async function prepareImage(file) {
   let bitmap;
   try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
   catch { throw new Error(`Could not decode ${file.name || 'image'}. Choose a valid JPEG, PNG or WebP.`); }
   const canvas = document.createElement('canvas');
   try {
-    if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > imageLimits.maxPixels) throw new Error('Image is too large to process safely (maximum 40 megapixels).');
-    const scale = Math.min(1, imageLimits.maxEdge / Math.max(bitmap.width, bitmap.height));
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext('2d', { alpha: false });
-    if (!context) throw new Error('Image processing is unavailable. Update Android System WebView.');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    // Re-encoding strips original metadata and keeps uploads small. Transparent
-    // pixels become white; JPEG/PNG/WebP inputs all use JPEG on the wire.
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
-    if (!blob || blob.type !== 'image/jpeg') throw new Error('Could not prepare this image. Try a smaller file.');
-    if (blob.size > imageLimits.maxImageBytes) throw new Error('Prepared image exceeds 3 MiB. Crop it or choose a smaller image.');
-    const preview = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('Could not read this image. Try selecting it again.'));
-      reader.readAsDataURL(blob);
-    });
-    if (typeof preview !== 'string' || !preview.startsWith('data:image/jpeg;base64,')) throw new Error('Could not encode this image.');
-    return { name: String(file.name || 'Image').slice(0, 120), size: blob.size, mimeType: 'image/jpeg', data: preview.slice(preview.indexOf(',') + 1), preview };
+    drawImage(bitmap, canvas);
+    return await encodeImage(canvas, file);
   } finally { bitmap.close(); canvas.width = 0; canvas.height = 0; }
 }
+function inputBlocked() {
+  return !connected || sending || preparingImages || sessionStarting() || modelChanging();
+}
+
+function checkFiles(files) {
+  const unsupported = imageSupportError();
+  if (unsupported) return unsupported;
+  if (files.length + attachments.length > imageLimits.maxCount) return 'Attach at most 4 images per message.';
+  if (files.some((file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > imageLimits.maxOriginalBytes)) {
+    return 'Choose JPEG, PNG or WebP files up to 15 MiB each. SVG, GIF and HEIC are not supported.';
+  }
+}
+
+async function prepareImages(files) {
+  const ready = [];
+  let total = attachments.reduce((sum, image) => sum + image.size, 0);
+  for (const file of files) {
+    const image = await prepareImage(file);
+    total += image.size;
+    if (total > imageLimits.maxTotalBytes) throw new Error('Prepared images exceed 8 MiB total. Attach fewer or smaller images.');
+    ready.push(image);
+  }
+  return ready;
+}
+
+function attachPreparedImages(sessionId, ready) {
+  if (sessionId !== state?.sessionId) throw new Error('Pi switched sessions while images were preparing. Review the session and select them again.');
+  setAttachments([...attachments, ...ready]);
+  notice(`${attachments.length} image${attachments.length === 1 ? '' : 's'} attached. Add a question by typing or speaking, then tap Send.`);
+}
+
 async function addImages(selection) {
-  if (!connected || sending || listening || preparingImages || sessionStarting() || modelChanging()) return;
+  if (inputBlocked() || listening) return;
   const files = Array.from(selection || []);
   if (!files.length) return;
-  const unsupported = imageSupportError();
-  if (unsupported) { notice(unsupported, true); return; }
-  if (files.length + attachments.length > imageLimits.maxCount) { notice('Attach at most 4 images per message.', true); return; }
-  if (files.some((file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > imageLimits.maxOriginalBytes)) {
-    notice('Choose JPEG, PNG or WebP files up to 15 MiB each. SVG, GIF and HEIC are not supported.', true);
-    return;
-  }
+  const problem = checkFiles(files);
+  if (problem) { notice(problem, true); return; }
   const sessionId = state.sessionId;
   preparingImages = true;
   controls();
   notice('Preparing image previews…');
   try {
-    const ready = [];
-    let total = attachments.reduce((sum, image) => sum + image.size, 0);
-    for (const file of files) {
-      const image = await prepareImage(file);
-      total += image.size;
-      if (total > imageLimits.maxTotalBytes) throw new Error('Prepared images exceed 8 MiB total. Attach fewer or smaller images.');
-      ready.push(image);
-    }
-    if (sessionId !== state?.sessionId) throw new Error('Pi switched sessions while images were preparing. Review the session and select them again.');
-    setAttachments([...attachments, ...ready]);
-    notice(`${attachments.length} image${attachments.length === 1 ? '' : 's'} attached. Add a question by typing or speaking, then tap Send.`);
+    attachPreparedImages(sessionId, await prepareImages(files));
   } catch (error) { notice(error.message, true); }
   finally { preparingImages = false; controls(); }
 }
+function requestHeaders(handle, body) {
+  const headers = { Authorization: `Bearer ${token}` };
+  if (body) headers['Content-Type'] = 'application/json';
+  if (handle) {
+    const target = state?.handle === handle ? state : sessionState.sessions.find((item) => item.handle === handle);
+    headers['X-Pi-Voice-Session'] = String(handle);
+    headers['X-Pi-Voice-Instance'] = target?.instanceId || '';
+  }
+  return headers;
+}
+
 async function api(path, { method = 'GET', body, signal, handle = sessionState.targetHandle } = {}) {
   const response = await fetch(`/api/${path}`, {
     method, signal: signal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined), cache: 'no-store',
-    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(handle ? { 'X-Pi-Voice-Session': String(handle), 'X-Pi-Voice-Instance': (state?.handle === handle ? state.instanceId : sessionState.sessions.find((item) => item.handle === handle)?.instanceId) || '' } : {}) },
+    headers: requestHeaders(handle, body),
     body: body ? JSON.stringify(body) : undefined,
   });
   const result = await response.json();
@@ -734,14 +769,17 @@ function renderLatest(messages) {
   const { question, answer } = latestExchange(messages);
   const waiting = Boolean(optimisticQuestion);
   const questionText = displayQuestion(optimisticQuestion || question);
-  const busy = connected && (state?.busy || state?.pending || sending || waiting);
+  const busy = connected && (busyHere() || sending);
   const answerText = waiting ? '' : displayAnswer(answer, busy);
   const placeholder = answerText ? '' : emptyAnswer(busy, questionText);
+  renderExchange({ questionText, answerText, placeholder, busy });
+}
+function renderExchange({ questionText, answerText, placeholder, busy }) {
   const key = JSON.stringify([questionText, answerText, placeholder]);
   if (key === lastFocus) return;
   lastFocus = key;
   $('question-card').hidden = !questionText;
-  if ($('latest-question').textContent !== questionText) $('latest-question').textContent = questionText;
+  setText('latest-question', questionText);
   const pane = $('latest-answer');
   // Leave the DOM and scroll position untouched on ordinary, unchanged polls.
   if (pane.dataset.content !== answerText || pane.dataset.question !== questionText || !answerText) {
@@ -896,12 +934,15 @@ const poll = globalThis.PiVoicePolling.create({
     if (openedNotification) finishNotification(true);
   },
 });
-async function send() {
-  cancelAutoSend();
-  const text = $('draft').value.trim();
-  if ((!text && !attachments.length) || !sessionReady() || sending || listening || preparingImages || sessionStarting() || modelChanging() || sessionOptions.busy) return;
-  if (attachments.length && imageSupportError()) { notice(imageSupportError(), true); return; }
-  if (text.length > 16000) { notice('Message is too long (maximum 16000 characters).', true); return; }
+function validateDraft(text) {
+  if (attachments.length) {
+    const unsupported = imageSupportError();
+    if (unsupported) return unsupported;
+  }
+  if (text.length > 16000) return 'Message is too long (maximum 16000 characters).';
+}
+
+function prepareSubmission(text) {
   // Keep the retry ID with the unchanged draft, even if the user checks another session.
   const key = JSON.stringify([state.handle, state.instanceId, state.sessionId, text]);
   if (pendingMessage?.key !== key) {
@@ -909,17 +950,31 @@ async function send() {
     // A retry can already be in history, so never wait for a second copy to appear.
     if (!state.busy) optimisticQuestion = { text, imageCount: attachments.length, baseline: JSON.stringify(latestExchange(state.messages).question) };
   }
+  const body = { id: pendingMessage.id, text, sessionId: state.sessionId };
+  if (attachments.length) body.images = attachments.map(({ mimeType, data }) => ({ mimeType, data }));
+  return body;
+}
+
+function confirmSubmission({ queued }) {
+  $('draft').value = '';
+  setAttachments([]);
+  if (queued) optimisticQuestion = undefined;
+  notice(queued ? 'Sent — queued after Pi’s current task.' : 'Sent to Pi.');
+  haptic('confirm');
+}
+
+async function send() {
+  cancelAutoSend();
+  const text = $('draft').value.trim();
+  if ((!text && !attachments.length) || !sessionReady() || listening || sendBlocked()) return;
+  const problem = validateDraft(text);
+  if (problem) { notice(problem, true); return; }
+  const body = prepareSubmission(text);
   sending = true;
   controls();
   try {
-    const body = { id: pendingMessage.id, text, sessionId: state.sessionId };
-    if (attachments.length) body.images = attachments.map(({ mimeType, data }) => ({ mimeType, data }));
     const result = await api('prompt', { method: 'POST', body });
-    $('draft').value = '';
-    setAttachments([]);
-    if (result.queued) optimisticQuestion = undefined;
-    notice(result.queued ? 'Sent — queued after Pi’s current task.' : 'Sent to Pi.');
-    haptic('confirm');
+    confirmSubmission(result);
     await poll();
   } catch (error) {
     optimisticQuestion = undefined;
@@ -941,98 +996,109 @@ function cancelRecording() {
   // session-global cancel could accidentally stop another tab's recording.
   listenRequest?.abort();
 }
+function acceptTranscript(recording) {
+  $('draft').value = appendSpeech(recording.base, recording.transcript);
+  controls();
+  if ($('auto-send').checked && !attachments.length && !document.hidden) scheduleAutoSend($('draft').value.trim());
+  else notice(attachments.length ? 'Transcript and images ready. Review them, then tap Send.' : 'Transcript ready. Review it, then tap Send to Pi.');
+}
+
+function finishRecording(recording) {
+  if (recording.finished) return;
+  recording.finished = true;
+  listening = false;
+  recognition = undefined;
+  listenRequest = undefined;
+  $('listening').textContent = speechHint();
+  controls();
+  if (cancelSpeech || recording.sessionId !== state?.sessionId) {
+    notice('Listening cancelled. Nothing was sent.');
+  } else if (!recording.error) {
+    if (recording.transcript.trim()) acceptTranscript(recording);
+    else notice('No speech detected. Try again.', true);
+  }
+}
+
+function speechResult(recording, event) {
+  if (recording.finished || cancelSpeech) return;
+  const final = [];
+  const interim = [];
+  for (const result of event.results) (result.isFinal ? final : interim).push(result[0].transcript);
+  recording.transcript = final.join(' ');
+  $('draft').value = appendSpeech(recording.base, [...final, ...interim].join(' '));
+}
+
+function speechError(recording, event) {
+  if (recording.finished) return;
+  recording.error = true;
+  const hints = {
+    'not-allowed': 'Allow microphone permission for Pi Voice in Android app settings.',
+    'audio-capture': 'Microphone unavailable. Close other apps using it.',
+    'network': 'Speech service network error. Check internet or try the Termux:API engine.',
+    'no-speech': 'No speech detected. Try again.',
+    'language-not-supported': 'Try another speech language in settings.',
+    'service-not-allowed': 'Speech service is unavailable. Try the Termux:API engine.',
+    'service-unavailable': 'The speech service chosen in Settings is not available. Choose another one in Settings.',
+    'aborted': 'Listening cancelled.',
+  };
+  notice(hints[event.error] || `Speech error: ${event.error}. Try the Termux:API engine.`, true);
+}
+
+function browserSpeech(recording) {
+  if (!SpeechRecognition) {
+    recording.error = true;
+    notice('Speech recognition is unavailable. Use the Termux:API engine in Settings or your keyboard’s microphone.', true);
+    finishRecording(recording);
+    return;
+  }
+  const engine = new SpeechRecognition();
+  engine.service = speechEngines.service;
+  recognition = engine;
+  engine.lang = $('language').value.trim() || 'en-US';
+  engine.continuous = false;
+  engine.interimResults = true;
+  engine.maxAlternatives = 1;
+  engine.onresult = (event) => speechResult(recording, event);
+  engine.onerror = (event) => speechError(recording, event);
+  engine.onend = () => finishRecording(recording);
+  try { engine.start(); } catch (err) {
+    recording.error = true;
+    notice(`Could not start speech: ${err.message}`, true);
+    finishRecording(recording);
+  }
+}
+
+async function termuxRecording(recording) {
+  listenRequest = new AbortController();
+  try {
+    const result = await api('listen', { method: 'POST', signal: listenRequest.signal });
+    recording.transcript = result.text;
+  } catch (err) {
+    recording.error = true;
+    if (err.name !== 'AbortError') notice(err.message, true);
+  } finally { finishRecording(recording); }
+}
+
 async function startSpeech() {
   if (listening) {
     if (recognition) recognition.stop();
     else cancelRecording();
     return;
   }
-  if (!connected || sending || preparingImages || sessionStarting() || modelChanging()) return;
+  if (inputBlocked()) return;
   cancelAutoSend();
   playback.stop(); // Never record Pi's own spoken answer into a new prompt.
-  const base = $('draft').value;
+  const recording = { base: $('draft').value, sessionId: state.sessionId, transcript: '', error: false, finished: false };
   cancelSpeech = false;
-  const originalSession = state.sessionId;
-  let transcript = '';
-  let error = false;
-  let finished = false;
   listening = true;
   haptic('toggle');
   $('listening').textContent = $('auto-send').checked && !attachments.length ? 'Listening… Sends when you pause' : 'Listening… Pause when done';
   controls();
-  const finish = async () => {
-    if (finished) return;
-    finished = true;
-    listening = false;
-    recognition = undefined;
-    listenRequest = undefined;
-    $('listening').textContent = speechHint();
-    controls();
-    if (cancelSpeech || originalSession !== state?.sessionId) {
-      notice('Listening cancelled. Nothing was sent.');
-    } else if (!error && transcript.trim()) {
-      $('draft').value = appendSpeech(base, transcript);
-      controls();
-      if ($('auto-send').checked && !attachments.length && !document.hidden) scheduleAutoSend($('draft').value.trim());
-      else notice(attachments.length ? 'Transcript and images ready. Review them, then tap Send.' : 'Transcript ready. Review it, then tap Send to Pi.');
-    } else if (!error) notice('No speech detected. Try again.', true);
-  };
-  if (speechEngines.mode === 'browser') {
-    if (!SpeechRecognition) {
-      error = true;
-      notice('Speech recognition is unavailable. Use the Termux:API engine in Settings or your keyboard’s microphone.', true);
-      await finish();
-      return;
-    }
-    const engine = new SpeechRecognition();
-    engine.service = speechEngines.service;
-    recognition = engine;
-    engine.lang = $('language').value.trim() || 'en-US';
-    engine.continuous = false;
-    engine.interimResults = true;
-    engine.maxAlternatives = 1;
-    engine.onresult = (event) => {
-      if (finished || cancelSpeech) return;
-      const final = [];
-      const interim = [];
-      for (const result of event.results) (result.isFinal ? final : interim).push(result[0].transcript);
-      transcript = final.join(' ');
-      $('draft').value = appendSpeech(base, [...final, ...interim].join(' '));
-    };
-    engine.onerror = (event) => {
-      if (finished) return;
-      error = true;
-      const hints = {
-        'not-allowed': 'Allow microphone permission for Pi Voice in Android app settings.',
-        'audio-capture': 'Microphone unavailable. Close other apps using it.',
-        'network': 'Speech service network error. Check internet or try the Termux:API engine.',
-        'no-speech': 'No speech detected. Try again.',
-        'language-not-supported': 'Try another speech language in settings.',
-        'service-not-allowed': 'Speech service is unavailable. Try the Termux:API engine.',
-        'service-unavailable': 'The speech service chosen in Settings is not available. Choose another one in Settings.',
-        'aborted': 'Listening cancelled.',
-      };
-      notice(hints[event.error] || `Speech error: ${event.error}. Try the Termux:API engine.`, true);
-    };
-    engine.onend = () => { void finish(); };
-    try { engine.start(); } catch (err) {
-      error = true;
-      notice(`Could not start speech: ${err.message}`, true);
-      await finish();
-    }
-  } else {
-    listenRequest = new AbortController();
-    try {
-      const result = await api('listen', { method: 'POST', signal: listenRequest.signal });
-      transcript = result.text;
-    } catch (err) {
-      error = true;
-      if (err.name !== 'AbortError') notice(err.message, true);
-    } finally { await finish(); }
-  }
+  if (speechEngines.mode === 'browser') browserSpeech(recording);
+  else await termuxRecording(recording);
 }
 $('attach').addEventListener('click', () => {
-  if (!connected || sending || listening || preparingImages || sessionStarting() || modelChanging()) return;
+  if (inputBlocked() || listening) return;
   cancelAutoSend('Auto-send cancelled. Images always wait for Send.');
   const unsupported = imageSupportError();
   if (unsupported) notice(unsupported, true);
