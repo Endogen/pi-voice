@@ -257,3 +257,33 @@ test('restart refuses malformed host metadata, ownership, close intents and oper
     await assert.rejects(openRegistry(h.directory), message);
   }
 });
+
+test('incomplete worker identities stay incompatible even when the remaining fields match', async (t) => {
+  const h = await fixture(t);
+  const worker = { handle: randomUUID(), instanceId: randomUUID(), protocolVersion: 1, sessionId: 'external' };
+  h.live.push({ ...worker, pid: 7101, handle: '' }, { ...worker, pid: 7102, instanceId: '' },
+    { ...worker, pid: 7103, protocolVersion: 0 });
+  const { sessions } = await h.manager.snapshot();
+  assert.deepEqual(sessions.map(({ handle, status }) => [handle, status]), [
+    ['legacy-7101', 'incompatible'], ['legacy-7102', 'incompatible'], ['legacy-7103', 'incompatible'],
+  ]);
+});
+
+test('a different worker cannot claim a managed handle or revive a closed session', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  const original = h.live[0];
+  h.live[0] = { ...original, instanceId: randomUUID() };
+  const pending = (await h.manager.snapshot()).sessions[0];
+  assert.equal(pending.status, 'starting');
+  assert.equal(pending.instanceId, original.instanceId);
+  h.live[0] = original;
+  await h.manager.close(handle, original);
+  h.live.length = 0;
+  h.alive.clear();
+  h.panes.clear();
+  assert.deepEqual((await h.manager.snapshot()).sessions, []);
+  h.live.push(original);
+  assert.deepEqual((await h.manager.snapshot()).sessions, []);
+});
