@@ -64,6 +64,25 @@ test('a lost model acknowledgement waits for a fresh poll and never repeats the 
   expect(app.requests.filter((r) => r.path === '/api/model')).toHaveLength(1);
 });
 
+test('Read aloud follows the selected conversation and skips partial failures', async ({ page, app }) => {
+  const speaker = page.locator('#read-aloud');
+  app.state.messages = [{ role: 'assistant', id: 'previous', text: 'Previous reply' }];
+  await expect(speaker).toBeVisible();
+  const next = app.states[1];
+  next.messages = [{ role: 'assistant', id: 'partial', text: 'Incomplete reply', stopReason: 'error' }];
+  const held = app.holdNextState(next.handle);
+  await page.locator('#open-sessions').click();
+  await page.locator('#session-list .session-row').filter({ hasText: 'Second session' }).click();
+  await held.started;
+  await expect(speaker).toBeHidden();
+  held.release();
+  await expect(page.locator('#latest-answer')).toContainText('Incomplete reply');
+  await expect(speaker).toBeHidden();
+  next.messages.push({ role: 'assistant', id: 'finished', text: 'Finished reply' });
+  await expect(page.locator('#latest-answer')).toContainText('Finished reply');
+  await expect(speaker).toBeVisible();
+});
+
 test('a failed model turn is visible instead of silently dropping back to an idle screen', async ({ page, app }) => {
   app.state.messages = [
     { id: 'user-one', role: 'user', text: 'Continue the task' },
