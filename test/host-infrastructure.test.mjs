@@ -106,6 +106,21 @@ printf '%s\\n' "$@" >> "$LOG"
     '-e', 'PI_CODING_AGENT_DIR=/my agent', '/pi', '--session', entry.sessionFile]);
 });
 
+test('a malformed or misidentified state is a worker failure, while a terminal session switch is valid', async (t) => {
+  let state;
+  const { client, entry } = await testWorker(t, (_req, res) => res.end(JSON.stringify(state)));
+  Object.assign(entry, { handle: 'worker-handle', sessionId: 'old-session' });
+  const next = { ...entry, sessionId: 'next-session', messages: [{ role: 'user', imageCount: 1 }, { role: 'assistant', text: 'Ready' }] };
+  for (const change of [{ pid: 321 }, { handle: 'wrong-worker' }, { instanceId: 'restarted' },
+    { sessionId: null }, { sessionId: '' }, { messages: {} }, { messages: [null] }, { messages: [{ role: 'user' }] },
+    { messages: [{ role: 'user', text: 42, imageCount: 1 }] }, { messages: [{ role: 'tool', text: 'raw' }] }]) {
+    state = { ...next, ...change };
+    await assert.rejects(client.request(entry, 'state'), { status: 502 });
+  }
+  state = next;
+  assert.deepEqual(await client.request(entry, 'state'), next);
+});
+
 test('a lost worker response is distinguishable from a host failure or a rejected command', async (t) => {
   const { client, entry } = await testWorker(t, (req, res) => {
     if (req.url === '/api/empty') return res.end('null');

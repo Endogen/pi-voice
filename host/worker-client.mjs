@@ -22,7 +22,21 @@ async function request(endpoint, headers, entry, path, body) {
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) };
   const { response, value } = await readWorkerReply(`${origin}/api/${path}`, options);
   if (!response.ok) throw fail(response.status, value.error || 'Pi request failed.');
+  if (path === 'state' && !validState(entry, value)) throw fail(502, 'Pi returned an invalid session. Check the worker in Termux.');
   return value;
+}
+
+function validState(entry, state) {
+  // The terminal can change conversations between discovery and the full read.
+  // The worker identity must still match before the host labels the response.
+  return state.pid === entry.pid && state.instanceId === entry.instanceId && state.handle === entry.handle
+    && typeof state.sessionId === 'string' && state.sessionId.length > 0
+    && Array.isArray(state.messages) && state.messages.every(validMessage);
+}
+
+function validMessage(message) {
+  return ['user', 'assistant'].includes(message?.role)
+    && (typeof message.text === 'string' || (message.text === undefined && message.imageCount > 0));
 }
 
 async function readWorkerReply(url, options) {
