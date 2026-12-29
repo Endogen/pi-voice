@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { validId } from './config.mjs';
 import { join } from 'node:path';
 
 // "Pi replied" alerts for Pi Voice on Android. The app's receiver shows a
@@ -24,11 +25,16 @@ export function replySignature(token, { pid, handle, sessionId, time, title, tex
   return createHmac('sha256', token).update(`${identity}\n${pid}\n${time}\n${title}\n${text}`).digest('hex');
 }
 
+function canNotify(prefix, token, handle, sessionId) {
+  if (!validId(handle) || !prefix.includes('com.termux') || !/^[a-f0-9]{64}$/.test(token || '')) return false;
+  if (sessionId !== undefined && !/^[a-zA-Z0-9-]{1,128}$/.test(sessionId || '')) return false;
+  return true;
+}
+
 /** Sends the broadcast through Termux's `am`. Returns false off Android. */
 export function sendReplyAlert({ token, pid, handle, sessionId, title, text, time = Date.now(), env = process.env, run = execFile }) {
   const prefix = env.PREFIX || '';
-  if (!/^[a-zA-Z0-9-]{8,80}$/.test(handle || '') || !prefix.includes('com.termux') || !/^[a-f0-9]{64}$/.test(token || '')) return false;
-  if (sessionId !== undefined && !/^[a-zA-Z0-9-]{1,128}$/.test(sessionId || '')) return false;
+  if (!canNotify(prefix, token, handle, sessionId)) return false;
   const fields = { pid, handle, sessionId, time, title: plain(title).slice(0, limits.title), text: excerpt(text, limits.text) || 'Reply ready.' };
   const args = ['broadcast', '-f', '32', '-n', 'com.pivoice.app/.ReplyReceiver', '-a', 'com.pivoice.app.REPLY',
     '--ei', 'version', sessionId ? '3' : '2', '--es', 'handle', handle, ...(sessionId ? ['--es', 'sessionId', sessionId] : []), '--ei', 'pid', String(pid), '--el', 'time', String(time), '--es', 'title', fields.title, '--es', 'text', fields.text,

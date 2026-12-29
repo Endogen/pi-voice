@@ -32,11 +32,20 @@ export async function alive(pid, record) {
 
 // Only a saved session file in an existing folder can be resumed. Anything
 // else (ephemeral --no-session runs, deleted files, odd paths) is skipped.
-async function usable(record) {
+function validPaths(record) {
   if (!record || !Number.isSafeInteger(record.pid) || typeof record.sessionFile !== 'string' || typeof record.cwd !== 'string') return false;
   if (!isAbsolute(record.sessionFile) || !record.sessionFile.endsWith('.jsonl') || /[\0\n\r]/.test(record.sessionFile + record.cwd) || !isAbsolute(record.cwd)) return false;
+  return true;
+}
+
+async function usable(record) {
+  if (!validPaths(record)) return false;
   const [file, cwd] = await Promise.all([stat(record.sessionFile).catch(() => undefined), stat(record.cwd).catch(() => undefined)]);
   return Boolean(file?.isFile() && cwd?.isDirectory());
+}
+
+function activeFiles(entries) {
+  return new Set(entries.filter(({ pid, record, live }) => live && record?.pid === pid && typeof record.sessionFile === 'string').map(({ record }) => record.sessionFile));
 }
 
 /** Records whose Pi process is gone, newest first. Unusable ones are deleted. */
@@ -47,7 +56,7 @@ export async function stoppedRecords(directory, { isAlive = alive } = {}) {
     const record = await readFile(join(folder(directory), name), 'utf8').then(JSON.parse).catch(() => undefined);
     return { pid, record, live: await isAlive(pid, record) };
   }));
-  const liveFiles = new Set(entries.filter(({ pid, record, live }) => live && record?.pid === pid && typeof record.sessionFile === 'string').map(({ record }) => record.sessionFile));
+  const liveFiles = activeFiles(entries);
   const records = [];
   for (const { pid, record, live } of entries) {
     if (live) continue;

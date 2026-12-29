@@ -9,6 +9,17 @@ const legacy = '// Local mobile speech interface. Source and tests: ~/pi-voice/\
 const shortcutMarker = '# Managed by Pi Voice: install-shortcut.mjs';
 const exists = async (path) => lstat(path).catch((error) => { if (error.code === 'ENOENT') return undefined; throw error; });
 
+async function removeShortcut(home, removed) {
+  const script = join(home, '.shortcuts', 'Pi Voice');
+  const info = await exists(script);
+  if (info?.isFile() && (await readFile(script, 'utf8')).includes(`\n${shortcutMarker}\n`)) {
+    await rm(script);
+    removed.push(script);
+    const icon = join(home, '.shortcuts', 'icons', 'Pi Voice.png');
+    if ((await exists(icon))?.isFile()) { await rm(icon); removed.push(icon); }
+  }
+}
+
 // Earlier versions installed a `pi-voice` command and a Termux:Widget shortcut.
 // Remove only what they created: links into this checkout and the marked script.
 async function removeOldLaunchers({ home, agentDir, projectDir }) {
@@ -20,14 +31,7 @@ async function removeOldLaunchers({ home, agentDir, projectDir }) {
       removed.push(link);
     }
   }
-  const script = join(home, '.shortcuts', 'Pi Voice');
-  const info = await exists(script);
-  if (info?.isFile() && (await readFile(script, 'utf8')).includes(`\n${shortcutMarker}\n`)) {
-    await rm(script);
-    removed.push(script);
-    const icon = join(home, '.shortcuts', 'icons', 'Pi Voice.png');
-    if ((await exists(icon))?.isFile()) { await rm(icon); removed.push(icon); }
-  }
+  await removeShortcut(home, removed);
   return removed;
 }
 

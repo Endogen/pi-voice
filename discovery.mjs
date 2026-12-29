@@ -20,38 +20,43 @@ export async function readEndpoint(directory, pid) {
 
 const text = (value, max = 160) => typeof value === 'string' ? value.slice(0, max) : '';
 
+function connection(endpoint, state) {
+  if (state.pid !== endpoint.pid || typeof state.sessionId !== 'string' || !state.sessionId) return;
+  return {
+    pid: state.pid, handle: text(state.handle, 80), instanceId: text(state.instanceId, 80), protocolVersion: state.protocolVersion, managed: state.managed === true, terminal: state.terminal, sessionId: state.sessionId, cwd: text(state.cwd, 4096), url: `${endpoint.origin}/#${endpoint.token}`,
+    title: text(state.title) || text(state.sessionName), model: text(state.model), preview: text(state.preview),
+    busy: Boolean(state.busy), pending: Boolean(state.pending),
+    replyId: state.replyId === null ? null : text(state.replyId) || undefined,
+  };
+}
+
+async function probe(directory, name, signal) {
+  try {
+    signal?.throwIfAborted();
+    const endpoint = await readEndpoint(directory, Number(name.slice(0, -5)));
+    if (!endpoint) return;
+    // summary=1 skips message history; older bridges ignore it and still work.
+    const response = await fetch(`${endpoint.origin}/api/state?summary=1`, {
+      headers: { Authorization: `Bearer ${endpoint.token}` }, redirect: 'error',
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1500)]) : AbortSignal.timeout(1500),
+    });
+    if (!response.ok) return;
+    const state = await response.json();
+    if (endpoint.instanceId && state.instanceId !== endpoint.instanceId) return;
+    return connection(endpoint, state);
+  } catch {
+    // A cancelled scan is incomplete: never return a partial list that might
+    // hide another active session or incorrectly justify starting a new Pi.
+    signal?.throwIfAborted();
+    /* Stale PID, partially written record, or temporarily unavailable. */
+  }
+}
+
 // Read private discovery records only, and never delete records on transient
 // network errors (another launcher may still need them).
 export async function discoverConnections(directory, { signal } = {}) {
   signal?.throwIfAborted();
   const names = (await readdir(join(directory, 'endpoints')).catch(() => [])).filter((name) => pidName.test(name));
-  const probe = async (name) => {
-    try {
-      signal?.throwIfAborted();
-      const endpoint = await readEndpoint(directory, Number(name.slice(0, -5)));
-      if (!endpoint) return;
-      // summary=1 skips message history; older bridges ignore it and still work.
-      const response = await fetch(`${endpoint.origin}/api/state?summary=1`, {
-        headers: { Authorization: `Bearer ${endpoint.token}` }, redirect: 'error',
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1500)]) : AbortSignal.timeout(1500),
-      });
-      if (!response.ok) return;
-      const state = await response.json();
-      if (endpoint.instanceId && state.instanceId !== endpoint.instanceId) return;
-      if (state.pid !== endpoint.pid || typeof state.sessionId !== 'string' || !state.sessionId) return;
-      return {
-        pid: state.pid, handle: text(state.handle, 80), instanceId: text(state.instanceId, 80), protocolVersion: state.protocolVersion, managed: state.managed === true, terminal: state.terminal, sessionId: state.sessionId, cwd: text(state.cwd, 4096), url: `${endpoint.origin}/#${endpoint.token}`,
-        title: text(state.title) || text(state.sessionName), model: text(state.model), preview: text(state.preview),
-        busy: Boolean(state.busy), pending: Boolean(state.pending),
-        replyId: state.replyId === null ? null : text(state.replyId) || undefined,
-      };
-    } catch {
-      // A cancelled scan is incomplete: never return a partial list that might
-      // hide another active session or incorrectly justify starting a new Pi.
-      signal?.throwIfAborted();
-      /* Stale PID, partially written record, or temporarily unavailable. */
-    }
-  };
   // A bridge caps connections at 24. Probing every stale record in parallel
   // can exhaust that cap, hide a live Pi and incorrectly trigger cold startup.
   // Keep capacity for the chat, other launchers and the bootstrap poller.
@@ -60,7 +65,7 @@ export async function discoverConnections(directory, { signal } = {}) {
   await Promise.all(Array.from({ length: Math.min(4, names.length) }, async () => {
     while (cursor < names.length) {
       const index = cursor++;
-      results[index] = await probe(names[index]);
+      results[index] = await probe(directory, names[index], signal);
     }
   }));
   signal?.throwIfAborted();
