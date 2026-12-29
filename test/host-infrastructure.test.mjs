@@ -82,3 +82,21 @@ test('disconnecting an active forwarded recording closes its worker request', { 
   await assert.rejects(response, { name: 'AbortError' });
   await stopped;
 });
+
+test('launch forwards the saved session and agent directory only to a new terminal', async (t) => {
+  const root = await directory(t);
+  const tmux = join(root, 'tmux');
+  const log = join(root, 'arguments');
+  await writeFile(tmux, `#!/bin/sh
+if [ "$3" = has-session ]; then test -f "$LOG"; exit $?; fi
+printf '%s\\n' "$@" >> "$LOG"
+`, { mode: 0o700 });
+  const launcher = createLauncher({ tmux, pi: '/pi', env: { LOG: log, PI_CODING_AGENT_DIR: '/my agent' } });
+  const entry = { terminal: 'pi-voice-12345678', cwd: root, handle: 'managed', instanceId: 'instance', sessionFile: '/saved session.jsonl' };
+  await launcher.launch(entry);
+  await launcher.launch(entry);
+  const args = (await readFile(log, 'utf8')).trim().split('\n');
+  assert.equal(args.filter((arg) => arg === 'new-session').length, 1);
+  assert.deepEqual(args.slice(-9), ['-e', 'PI_VOICE_MANAGED_ID=managed', '-e', 'PI_VOICE_INSTANCE_ID=instance',
+    '-e', 'PI_CODING_AGENT_DIR=/my agent', '/pi', '--session', entry.sessionFile]);
+});
