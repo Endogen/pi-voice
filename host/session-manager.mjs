@@ -1,17 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { discoverConnections } from '../discovery.mjs';
-import { alive, stoppedRecords } from '../running.mjs';
+import { alive, resumable, stoppedRecords } from '../running.mjs';
 import { protocolVersion, validId } from '../config.mjs';
 import { fail } from '../transport.mjs';
-
-async function resumable(entry) {
-  if (!isAbsolute(entry.cwd || '') || !isAbsolute(entry.sessionFile || '') || !entry.sessionFile.endsWith('.jsonl')) return false;
-  const [cwd, file] = await Promise.all([stat(entry.cwd).catch(() => null), stat(entry.sessionFile).catch(() => null)]);
-  return cwd?.isDirectory() && file?.isFile();
-}
 
 const active = (entry) => ['ready', 'starting', 'unavailable', 'closing', 'close-error', 'incompatible'].includes(entry.status);
 const publicEntry = (e) => ({ handle: e.handle, managed: Boolean(e.managed), pid: e.pid, instanceId: e.instanceId, sessionId: e.sessionId,
@@ -42,11 +36,20 @@ function updateWorker(entry, worker, compatible) {
 
 async function loadRecord(directory, entry, worker) {
   const record = await readFile(join(directory, 'running', `${worker.pid}.json`), 'utf8').then(JSON.parse).catch(() => null);
-  if (record && record.instanceId === entry.instanceId && record.sessionId === entry.sessionId) {
-    entry.sessionFile = record.sessionFile;
-    entry.identity = record.identity;
-    if (Number.isFinite(record.updated)) entry.updated = record.updated;
-  }
+  if (record) applyRecord(entry, record);
+}
+
+function applyRecord(entry, record) {
+  if (record.instanceId !== entry.instanceId || record.sessionId !== entry.sessionId) return;
+  entry.sessionFile = record.sessionFile;
+  entry.identity = record.identity;
+  if (Number.isFinite(record.updated)) entry.updated = record.updated;
+}
+
+function sameProcess(entry, record) {
+  if (entry.pid !== record.pid) return false;
+  if (entry.instanceId && record.instanceId) return entry.instanceId === record.instanceId;
+  return entry.sessionId === record.sessionId;
 }
 
 /** Single writer for lifecycle state. Dependencies are injectable for crash tests. */
@@ -155,7 +158,6 @@ class SessionManager {
     if (!live) {
       entry.status = 'closed';
       delete entry.error;
-      if (this.data.selected === entry.handle) this.data.selected = this.chooseRemaining(entry.handle);
     } else if (entry.status === 'closing') this.closeExpired(entry);
   }
 
@@ -166,16 +168,24 @@ class SessionManager {
       const terminalLive = entry.managed && await this.launcher.present(entry);
       this.missing(entry, processLive || terminalLive);
     }
+    // Choose only after every other missing worker has been accounted for.
+    const selected = this.data.selected;
+    if (selected && this.data.entries[selected].status === 'closed') this.data.selected = this.chooseRemaining(selected);
   }
 
   async importStopped() {
-    // Import only stopped legacy recovery metadata. Never infer control over a
-    // live legacy process; upgrading it is an explicit restart after its task.
     for (const old of await stoppedRecords(this.directory, { isAlive: this.isAlive })) {
-      if (this.entries().some((e) => e.pid === old.pid || (e.sessionFile && e.sessionFile === old.sessionFile))) continue;
+      const known = this.entries().find((entry) => sameProcess(entry, old));
+      if (known) {
+        // Pi may have saved its first message after our last successful probe.
+        if (known.status === 'stopped' && !known.sessionFile) applyRecord(known, old);
+        continue;
+      }
+      if (this.entries().some((entry) => entry.sessionFile === old.sessionFile)) continue;
+      // Import recovery metadata only. A record never grants control of a process.
       const handle = randomUUID();
       this.data.entries[handle] = { handle, managed: false, status: 'stopped', title: old.title, cwd: old.cwd,
-        sessionFile: old.sessionFile, sessionId: old.sessionId, updated: old.updated, pid: old.pid };
+        sessionFile: old.sessionFile, sessionId: old.sessionId, instanceId: old.instanceId, updated: old.updated, pid: old.pid };
     }
   }
 

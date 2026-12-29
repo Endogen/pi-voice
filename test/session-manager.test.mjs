@@ -287,3 +287,79 @@ test('a different worker cannot claim a managed handle or revive a closed sessio
   h.live.push(original);
   assert.deepEqual((await h.manager.snapshot()).sessions, []);
 });
+
+test('closing the selected worker falls back only to a worker still ready after the same scan', async (t) => {
+  const h = await fixture(t);
+  const handles = [];
+  for (const pid of [3101, 3102, 3103]) {
+    const { handle } = await h.manager.spawn(randomUUID());
+    h.publish(handle, pid);
+    handles.push(handle);
+  }
+  await h.manager.select(handles[1]);
+  await h.manager.select(handles[0]);
+  await h.manager.close(handles[0], h.live[0]);
+  h.live.splice(0, 2);
+  h.alive.delete(3101);
+  h.alive.delete(3102);
+  h.panes.delete(handles[0]);
+  h.panes.delete(handles[1]);
+  const snapshot = await h.manager.snapshot();
+  assert.equal(snapshot.selected, handles[2]);
+  assert.equal(snapshot.stopped[0].handle, handles[1]);
+  await h.restart();
+  assert.equal((await h.manager.snapshot()).selected, handles[2]);
+});
+
+test('the last running record can make a stopped worker restorable between host polls', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  await h.manager.select(handle);
+  const sessionFile = join(h.directory, 'just-saved.jsonl');
+  await writeFile(sessionFile, '{}\n');
+  await mkdir(join(h.directory, 'running'));
+  await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify({ ...h.live[0], sessionFile }));
+  h.live.length = 0;
+  h.panes.clear();
+  h.alive.clear();
+  const snapshot = await h.manager.snapshot();
+  assert.equal(snapshot.stopped.length, 1);
+  assert.equal(snapshot.stopped[0].restorable, true);
+  await h.restart();
+  assert.equal(h.calls, 2);
+  assert.equal(h.registry.data.entries[handle].sessionFile, sessionFile);
+});
+
+test('a later worker that reused a closed PID can still be recovered', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  await h.manager.close(handle, h.live[0]);
+  h.live.length = 0;
+  h.panes.clear();
+  h.alive.clear();
+  await h.manager.reconcile();
+  const sessionFile = join(h.directory, 'another.jsonl');
+  await writeFile(sessionFile, '{}\n');
+  await mkdir(join(h.directory, 'running'));
+  const other = { pid: 9001, instanceId: randomUUID(), sessionId: 'later-conversation', cwd: h.directory, sessionFile };
+  await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify(other));
+  const snapshot = await h.manager.snapshot();
+  assert.equal(snapshot.stopped.length, 1);
+  assert.equal(snapshot.stopped[0].sessionId, other.sessionId);
+  assert.equal(snapshot.stopped[0].managed, false);
+  assert.equal(h.registry.data.entries[handle].status, 'closed');
+});
+
+test('a malformed path in a saved record does not break the rest of the session list', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  const stopped = randomUUID();
+  h.registry.data.entries[stopped] = { handle: stopped, status: 'stopped', cwd: h.directory, sessionFile: 42 };
+  const snapshot = await h.manager.snapshot();
+  assert.equal(snapshot.sessions[0].handle, handle);
+  assert.equal(snapshot.stopped[0].restorable, false);
+  await assert.rejects(h.manager.restore(randomUUID(), stopped), { status: 409 });
+});

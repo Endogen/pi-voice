@@ -33,12 +33,12 @@ export async function alive(pid, record) {
 // Only a saved session file in an existing folder can be resumed. Anything
 // else (ephemeral --no-session runs, deleted files, odd paths) is skipped.
 function validPaths(record) {
-  if (!record || !Number.isSafeInteger(record.pid) || typeof record.sessionFile !== 'string' || typeof record.cwd !== 'string') return false;
+  if (!record || typeof record.sessionFile !== 'string' || typeof record.cwd !== 'string') return false;
   if (!isAbsolute(record.sessionFile) || !record.sessionFile.endsWith('.jsonl') || /[\0\n\r]/.test(record.sessionFile + record.cwd) || !isAbsolute(record.cwd)) return false;
   return true;
 }
 
-async function usable(record) {
+export async function resumable(record) {
   if (!validPaths(record)) return false;
   const [file, cwd] = await Promise.all([stat(record.sessionFile).catch(() => undefined), stat(record.cwd).catch(() => undefined)]);
   return Boolean(file?.isFile() && cwd?.isDirectory());
@@ -62,7 +62,7 @@ export async function stoppedRecords(directory, { isAlive = alive } = {}) {
     if (live) continue;
     // Only retire recovery after a live replacement records the same saved
     // conversation. Creating a tmux pane alone does not prove Pi started.
-    if (record?.pid === pid && await usable(record) && !liveFiles.has(record.sessionFile)) records.push(record);
+    if (record?.pid === pid && await resumable(record) && !liveFiles.has(record.sessionFile)) records.push(record);
     else await removeRecord(directory, pid);
   }
   return records.sort((a, b) => (b.updated || 0) - (a.updated || 0));
