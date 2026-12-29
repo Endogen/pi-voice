@@ -90,11 +90,11 @@ test('the first state read after exit follows the new selection while explicit s
 
 test('a late successful startup retires the launch error even after returning to an empty host', async (t) => {
   const h = await fixture(t, { loseFirstLaunchAck: true });
-  const first = await h.ready();
-  assert.equal((await h.request('state')).data.handle, first.handle);
-  assert.equal((await h.list()).startupError, undefined);
+  // Reading /sessions can clear the error independently, so use only /state.
+  const first = (await h.request('state')).data;
+  assert.ok(first.handle);
   await h.request('session/close', { sessionId: first.sessionId, instanceId: first.instanceId }, first);
-  await until(async () => !(await h.list()).sessions.length, 'worker exit');
+  await until(() => h.processes.get(first.handle).child.exitCode === 0, 'worker exit');
   assert.equal((await h.request('state')).data.error, undefined);
 });
 
