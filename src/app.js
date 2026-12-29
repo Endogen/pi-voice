@@ -50,12 +50,7 @@ const sessionsController = globalThis.PiVoiceSessions.create({
   currentHandle: () => currentHandle(), sessionStarting: () => sessionStarting(), modelChanging: () => modelChanging() || sessionOptions.busy,
   folder: (path) => folder(path), replyArrived,
   notificationHandled: (...args) => window.PiVoiceAndroid?.notificationHandled?.(...args),
-  clearState: () => {
-    state = undefined;
-    setText('session', 'No active conversation');
-    setText('directory', '');
-    setText('model', '');
-  },
+  clearState,
   resetTarget: () => {
     optimisticQuestion = undefined; lastFocus = ''; lastMessages = '';
     resetActivity();
@@ -841,8 +836,14 @@ function renderMessages(messages) {
     return article;
   }));
 }
-function unavailableNotification(message) {
-  // Keep the tap pending for a retry without displaying an unrelated conversation.
+function clearState() {
+  state = undefined;
+  setText('session', 'No active conversation');
+  setText('directory', '');
+  setText('model', '');
+}
+function unavailableWorker(message) {
+  if (!connected) void pollSessions();
   connected = true;
   offline = false;
   reconnectOnFailure = false;
@@ -856,7 +857,7 @@ const poll = globalThis.PiVoicePolling.create({
   load: (capture) => api('state', { handle: capture.handle }),
   apply(next) {
     if (sessionState.notificationTarget?.started && (next.handle !== sessionState.notificationTarget.handle || (sessionState.notificationTarget.sessionId && next.sessionId !== sessionState.notificationTarget.sessionId))) {
-      return unavailableNotification('That notification belongs to a different conversation. Open Sessions to find or restore the original.');
+      return unavailableWorker('That notification belongs to a different conversation. Open Sessions to find or restore the original.');
     }
     if (!sessionState.targetHandle && next.handle) sessionState.targetHandle = next.handle;
     const userSwitch = sessionState.switchPending;
@@ -908,15 +909,18 @@ const poll = globalThis.PiVoicePolling.create({
   },
   failed(error, capture) {
     // Losing a worker leaves the independent host available for recovery.
-    if (capture.handle && [410, 502].includes(error.status) && !sessionState.notificationTarget) {
-      selectTarget(undefined);
-      notice('That session is unavailable. Choose another session or Restore.', true);
-      return true;
-    }
-    // A missing notification target is not a host outage. Keep the requested
-    // identity pending, but let the user create a session even if none remain.
-    if (sessionState.notificationTarget?.started && [410, 502].includes(error.status)) {
-      return unavailableNotification('The notified conversation is unavailable. Open Sessions to restore it or start a new one.');
+    if ([410, 502].includes(error.status)) {
+      if (sessionState.notificationTarget?.started) {
+        return unavailableWorker('The notified conversation is unavailable. Open Sessions to restore it or start a new one.');
+      }
+      const message = 'That session is unavailable. Choose another session or Restore.';
+      if (capture.handle) {
+        selectTarget(undefined);
+        notice(message, true);
+        return true;
+      }
+      clearState();
+      return unavailableWorker(message);
     }
     connected = false;
     offline = true;

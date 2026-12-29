@@ -2719,3 +2719,34 @@ test('Read aloud recovers if the speech engine fails between chunks', async () =
   h.el('read-aloud').click();
   assert.equal(h.utterances.length, 2);
 });
+
+test('a late Close response cannot replace the session currently opening', async () => {
+  const h = await setup();
+  const closing = deferred();
+  h.network.close = () => closing.promise;
+  const operation = vm.runInContext('sessionsController.closeSession(sessionState.sessions[0])', h.context);
+  await flush();
+  assert.ok(h.requests.some((request) => request.path === '/api/session/close'));
+  const next = deferred();
+  h.network.state = (handle) => handle === 'session-other' ? next.promise : Response.json(h.state);
+  vm.runInContext("sessionsController.switchTo('session-other')", h.context);
+  closing.resolve(Response.json({ status: 'closing' }, { status: 202 }));
+  await operation;
+  next.resolve(Response.json({ ...h.state, handle: 'session-other', instanceId: 'other-worker', sessionId: 'other-session', title: 'Chosen' }));
+  await flush(); await flush();
+  assert.equal(h.el('session-title').textContent, 'Chosen');
+  assert.equal(h.el('new-session').disabled, false);
+});
+
+test('a default worker that stops responding on startup leaves the host usable', async () => {
+  const h = await setup({ native: true, initialState: () => Response.json({ error: 'Worker lost' }, { status: 502 }) });
+  assert.equal(h.el('new-session').disabled, false);
+  assert.equal(h.el('reconnect').hidden, true);
+  assert.equal(h.el('microphone').disabled, true);
+  assert.match(h.el('notice').textContent, /session is unavailable/);
+  assert.ok(h.requests.some((request) => request.path === '/api/sessions'));
+  h.network.state = () => Response.json(h.state);
+  await vm.runInContext('poll()', h.context);
+  assert.equal(h.el('session-title').textContent, 'Test');
+  assert.equal(h.el('microphone').disabled, false);
+});

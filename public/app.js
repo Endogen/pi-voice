@@ -946,18 +946,21 @@ globalThis.PiVoicePlayback = (() => {
       return row;
     }
     async function closeSession(item) {
+      const version = sessionState.selectionVersion;
       if (item.handle === currentHandle()) cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       const working = item.busy || item.pending ? 'Pi is still working there; its task will stop. ' : '';
       if (!await confirm({ title: `Close “${item.title || 'this session'}”?`, message: `${working}The conversation stays saved in Pi.`, confirm: 'Close session', danger: true })) return;
       try {
         await api('session/close', { method: 'POST', body: { sessionId: item.sessionId, instanceId: item.instanceId }, handle: item.handle });
         await pollSessions();
-        if (item.handle === currentHandle()) selectTarget(undefined);
-        sessionState.unread.delete(item.handle);
+        if (version === sessionState.selectionVersion) {
+          if (item.handle === sessionState.targetHandle) selectTarget(undefined);
+          sessionState.unread.delete(item.handle);
+          notice('Closing session… Its conversation stays saved in Pi.');
+        }
         renderSessions();
-        notice('Closing session… Its conversation stays saved in Pi.');
         void poll();
-      } catch (error) { notice(error.message, true); }
+      } catch (error) { if (version === sessionState.selectionVersion) notice(error.message, true); }
       finally { controls(); }
     }
     function renderSessions() {
@@ -1150,12 +1153,7 @@ const sessionsController = globalThis.PiVoiceSessions.create({
   currentHandle: () => currentHandle(), sessionStarting: () => sessionStarting(), modelChanging: () => modelChanging() || sessionOptions.busy,
   folder: (path) => folder(path), replyArrived,
   notificationHandled: (...args) => window.PiVoiceAndroid?.notificationHandled?.(...args),
-  clearState: () => {
-    state = undefined;
-    setText('session', 'No active conversation');
-    setText('directory', '');
-    setText('model', '');
-  },
+  clearState,
   resetTarget: () => {
     optimisticQuestion = undefined; lastFocus = ''; lastMessages = '';
     resetActivity();
@@ -1941,8 +1939,14 @@ function renderMessages(messages) {
     return article;
   }));
 }
-function unavailableNotification(message) {
-  // Keep the tap pending for a retry without displaying an unrelated conversation.
+function clearState() {
+  state = undefined;
+  setText('session', 'No active conversation');
+  setText('directory', '');
+  setText('model', '');
+}
+function unavailableWorker(message) {
+  if (!connected) void pollSessions();
   connected = true;
   offline = false;
   reconnectOnFailure = false;
@@ -1956,7 +1960,7 @@ const poll = globalThis.PiVoicePolling.create({
   load: (capture) => api('state', { handle: capture.handle }),
   apply(next) {
     if (sessionState.notificationTarget?.started && (next.handle !== sessionState.notificationTarget.handle || (sessionState.notificationTarget.sessionId && next.sessionId !== sessionState.notificationTarget.sessionId))) {
-      return unavailableNotification('That notification belongs to a different conversation. Open Sessions to find or restore the original.');
+      return unavailableWorker('That notification belongs to a different conversation. Open Sessions to find or restore the original.');
     }
     if (!sessionState.targetHandle && next.handle) sessionState.targetHandle = next.handle;
     const userSwitch = sessionState.switchPending;
@@ -2008,15 +2012,18 @@ const poll = globalThis.PiVoicePolling.create({
   },
   failed(error, capture) {
     // Losing a worker leaves the independent host available for recovery.
-    if (capture.handle && [410, 502].includes(error.status) && !sessionState.notificationTarget) {
-      selectTarget(undefined);
-      notice('That session is unavailable. Choose another session or Restore.', true);
-      return true;
-    }
-    // A missing notification target is not a host outage. Keep the requested
-    // identity pending, but let the user create a session even if none remain.
-    if (sessionState.notificationTarget?.started && [410, 502].includes(error.status)) {
-      return unavailableNotification('The notified conversation is unavailable. Open Sessions to restore it or start a new one.');
+    if ([410, 502].includes(error.status)) {
+      if (sessionState.notificationTarget?.started) {
+        return unavailableWorker('The notified conversation is unavailable. Open Sessions to restore it or start a new one.');
+      }
+      const message = 'That session is unavailable. Choose another session or Restore.';
+      if (capture.handle) {
+        selectTarget(undefined);
+        notice(message, true);
+        return true;
+      }
+      clearState();
+      return unavailableWorker(message);
     }
     connected = false;
     offline = true;

@@ -178,18 +178,21 @@
       return row;
     }
     async function closeSession(item) {
+      const version = sessionState.selectionVersion;
       if (item.handle === currentHandle()) cancelAutoSend('Auto-send cancelled. Tap Send when ready.');
       const working = item.busy || item.pending ? 'Pi is still working there; its task will stop. ' : '';
       if (!await confirm({ title: `Close “${item.title || 'this session'}”?`, message: `${working}The conversation stays saved in Pi.`, confirm: 'Close session', danger: true })) return;
       try {
         await api('session/close', { method: 'POST', body: { sessionId: item.sessionId, instanceId: item.instanceId }, handle: item.handle });
         await pollSessions();
-        if (item.handle === currentHandle()) selectTarget(undefined);
-        sessionState.unread.delete(item.handle);
+        if (version === sessionState.selectionVersion) {
+          if (item.handle === sessionState.targetHandle) selectTarget(undefined);
+          sessionState.unread.delete(item.handle);
+          notice('Closing session… Its conversation stays saved in Pi.');
+        }
         renderSessions();
-        notice('Closing session… Its conversation stays saved in Pi.');
         void poll();
-      } catch (error) { notice(error.message, true); }
+      } catch (error) { if (version === sessionState.selectionVersion) notice(error.message, true); }
       finally { controls(); }
     }
     function renderSessions() {
