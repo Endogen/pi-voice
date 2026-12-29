@@ -1,14 +1,16 @@
 # Changelog
 
-## Unreleased
+## 3.1.1 — Pi Voice app 3.1.1 (versionCode 10)
 
-- Auto-send cancels before New, Restore or closing the current session. A lost acknowledgement followed by a manual retry keeps the original message ID for the same draft and worker, even after checking another session. Completed replies stay visible.
-- The host remembers the first session across an interrupted launch, stops retrying expired Close requests, and clears stale startup errors. New remains available after opening a notification for the last closed worker. Failed session-list requests no longer leave the composer locked past the launch deadline.
-- Background reply alerts follow completed replies, including short tasks between polls. Failed tasks, startup and reconnection no longer trigger success sounds with updated workers.
-- Stay-awake settings wait for Android preference restoration and follow the selected worker. Activity, terminal targets and thinking-level feedback refresh when the conversation changes. Android Back dismisses a confirmation before its parent sheet.
-- Fixed the hidden search filter after a model list shrinks, minute rounding in Activity, and a port conflict when RPC tests run alongside interactive workers.
+- **Session recovery.** If you switch conversations in Termux and Pi stops before the next refresh, Restore can pick up the newer save. A pending Close for the previous conversation no longer hides it. Closing the selected session shows the next available one on the first refresh.
+- **Drafts and voice input.** Opening a dialog, starting or restoring a session, closing the current session or changing providers cancels a pending auto-send. Retrying an unchanged draft after a lost acknowledgement keeps its message ID, even after checking another session.
+- **Reply alerts and playback.** Background sessions announce completed replies once, including short tasks between refreshes. Tapping an Android notification keeps it available until the matching conversation opens. Read aloud skips interrupted replies and stops when the worker or conversation changes.
+- **Stay awake.** Delayed settings can no longer undo an opt-out, `/voice sleep` or `/voice stop`. The app waits for Android preferences and applies them to the selected worker.
+- **Task and model controls.** Stop targets the task you reviewed. Pi checks the displayed model before accepting a prompt, changing thinking level or compacting. Activity, terminal targets and model controls refresh when the session changes.
+- **Startup and navigation.** The host remembers the first session across an interrupted launch, retires expired Close requests and keeps recovery controls available when a worker fails. Android Back dismisses a confirmation before its parent sheet.
+- **Smaller fixes.** The composer unlocks after a launch timeout even if session polling fails. Model search clears a hidden filter when the list shrinks. Activity rounds elapsed minutes correctly, and RPC tests avoid ports used by interactive workers.
 
-Restart the host and Pi workers after their tasks finish, then reopen the app. These fixes work with the existing 3.x APK.
+Update the checkout and APK together for the Android notification changes. After current tasks finish, restart the host and Pi workers, then reopen the app. See [Updating](README.md#updating).
 
 ## 3.1.0 — Pi Voice app 3.1.0 (versionCode 9)
 
