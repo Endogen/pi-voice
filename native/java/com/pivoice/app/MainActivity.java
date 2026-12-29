@@ -291,25 +291,34 @@ public final class MainActivity extends Activity {
         MainActivity activity = active.get();
         if (activity == null || activity.destroyed || activity.nonce == null || !activity.nonce.equals(intent.getStringExtra("nonce"))) return;
         activity.nonce = null; activity.connectionResult = null;
-        Bundle result = intent.getBundleExtra("result");
+        activity.handleConnectionResult(intent.getBundleExtra("result"));
+    }
+
+    private void handleConnectionResult(Bundle result) {
         if (result == null || result.getInt("err", -1) != -1 || result.getInt("exitCode", -1) != 0) {
-            activity.showError("Termux could not complete the connection task. Check allow-external-apps=true and the native helper files in ~/pi-voice/native/."); return;
+            showError("Termux could not complete the connection task. Check allow-external-apps=true and the native helper files in ~/pi-voice/native/."); return;
         }
         try {
             String output = result.getString("stdout", "");
             if (output.length() > 8192) throw new IllegalArgumentException();
             JSONObject data = new JSONObject(output);
-            if (data.has("error")) { activity.showError(data.getString("error")); return; }
-            String url = data.getString("url");
-            URI parsed = new URI(url);
-            if (!"http".equals(parsed.getScheme()) || !"127.0.0.1".equals(parsed.getHost()) || parsed.getPort() < 1 || parsed.getPort() > 65535 || parsed.getUserInfo() != null || !"/".equals(parsed.getRawPath()) || parsed.getRawQuery() != null || parsed.getRawFragment() == null || !parsed.getRawFragment().matches("[a-f0-9]{64}")) throw new IllegalArgumentException();
-            String origin = "http://127.0.0.1:" + parsed.getPort();
-            if (!url.equals(origin + "/#" + parsed.getRawFragment())) throw new IllegalArgumentException();
-            // Lets signed reply broadcasts be verified while the app is closed.
-            Prefs.get(activity).edit().putString(Prefs.TOKEN, parsed.getRawFragment()).apply();
-            if (url.equals(activity.connectionUrl) && activity.pageReady) { activity.panel.setVisibility(View.GONE); activity.openRequestedSession(); return; }
-            activity.openConnection(url, origin);
-        } catch (Exception error) { activity.showError("Termux returned an invalid connection. No page was opened. Tap Try again."); }
+            if (data.has("error")) { showError(data.getString("error")); return; }
+            acceptConnection(data.getString("url"));
+        } catch (Exception error) { showError("Termux returned an invalid connection. No page was opened. Tap Try again."); }
+    }
+
+    private void acceptConnection(String url) {
+        URI parsed = URI.create(url);
+        String nextOrigin = RequestPolicy.connectionOrigin(parsed);
+        if (nextOrigin == null) throw new IllegalArgumentException();
+        // Lets signed reply broadcasts be verified while the app is closed.
+        Prefs.get(this).edit().putString(Prefs.TOKEN, parsed.getRawFragment()).apply();
+        if (url.equals(connectionUrl) && pageReady) {
+            panel.setVisibility(View.GONE);
+            openRequestedSession();
+            return;
+        }
+        openConnection(url, nextOrigin);
     }
 
     // Capture only known UI settings before an origin transition. Never copy
@@ -432,18 +441,29 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request != FILE_PICKER || fileCallback == null) return;
         ValueCallback<Uri[]> callback = fileCallback; fileCallback = null;
+        if (result != RESULT_OK || data == null || !trustedPage()) {
+            callback.onReceiveValue(null);
+            return;
+        }
+        callback.onReceiveValue(selectedImages(data));
+    }
+
+    private Uri[] selectedImages(Intent data) {
         ArrayList<Uri> selected = new ArrayList<>();
-        if (result == RESULT_OK && data != null && trustedPage()) {
-            ClipData clip = data.getClipData();
-            if (clip != null && clip.getItemCount() <= 4) {
-                for (int i = 0; i < clip.getItemCount(); i++) selected.add(clip.getItemAt(i).getUri());
-            } else if (clip == null && data.getData() != null) selected.add(data.getData());
-            else Toast.makeText(this, "Choose at most four images.", Toast.LENGTH_SHORT).show();
-        }
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() <= 4) {
+            for (int i = 0; i < clip.getItemCount(); i++) selected.add(clip.getItemAt(i).getUri());
+        } else if (clip == null && data.getData() != null) selected.add(data.getData());
+        else Toast.makeText(this, "Choose at most four images.", Toast.LENGTH_SHORT).show();
+        if (selected.isEmpty()) return null;
+        return contentUris(selected);
+    }
+
+    private static Uri[] contentUris(ArrayList<Uri> selected) {
         for (Uri uri : selected) {
-            if (uri == null || !"content".equals(uri.getScheme())) { callback.onReceiveValue(null); return; }
+            if (uri == null || !"content".equals(uri.getScheme())) return null;
         }
-        callback.onReceiveValue(selected.isEmpty() ? null : selected.toArray(new Uri[0]));
+        return selected.toArray(new Uri[0]);
     }
 
     // Intentionally no command, URL, token, filesystem or navigation methods.
@@ -521,20 +541,22 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void notificationHandled(String handle, String sessionId, boolean opened) {
             if (!SessionOpenRequest.validHandle(handle) || (sessionId != null && !sessionId.isEmpty() && !SessionOpenRequest.validSessionId(sessionId))) return;
-            handler.post(() -> {
-                if (!trustedPage() || !resumed || panel.getVisibility() != View.GONE) return;
-                if (openRequest.complete(handle, sessionId)) {
-                    // Do not replay the original notification after recreation.
-                    Intent intent = getIntent();
-                    if (intent != null) {
-                        intent.removeExtra(EXTRA_HANDLE); intent.removeExtra(EXTRA_SESSION_ID); intent.removeExtra(EXTRA_OPEN_KEY);
-                    }
+            handler.post(() -> acknowledgeNotification(handle, sessionId, opened));
+        }
+
+        private void acknowledgeNotification(String handle, String sessionId, boolean opened) {
+            if (!trustedPage() || !resumed || panel.getVisibility() != View.GONE) return;
+            if (openRequest.complete(handle, sessionId)) {
+                // Do not replay the original notification after recreation.
+                Intent intent = getIntent();
+                if (intent != null) {
+                    intent.removeExtra(EXTRA_HANDLE); intent.removeExtra(EXTRA_SESSION_ID); intent.removeExtra(EXTRA_OPEN_KEY);
                 }
-                if (opened) {
-                    NotificationManager notifications = getSystemService(NotificationManager.class);
-                    if (notifications != null) notifications.cancel(SessionOpenRequest.tag(handle, sessionId), 0);
-                }
-            });
+            }
+            if (opened) {
+                NotificationManager notifications = getSystemService(NotificationManager.class);
+                if (notifications != null) notifications.cancel(SessionOpenRequest.tag(handle, sessionId), 0);
+            }
         }
         @JavascriptInterface public void reconnect() {
             // Same as tapping the app icon: start or resume Pi via Termux. No
