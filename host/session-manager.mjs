@@ -156,7 +156,9 @@ class SessionManager {
 
   checkExit(entry, live) {
     if (!live) {
-      entry.status = 'closed';
+      // A refused close belongs to the old conversation, even after Pi exits.
+      entry.status = entry.sessionId === entry.closeIntent.sessionId ? 'closed' : 'stopped';
+      delete entry.closeIntent;
       delete entry.error;
     } else if (entry.status === 'closing') this.closeExpired(entry);
   }

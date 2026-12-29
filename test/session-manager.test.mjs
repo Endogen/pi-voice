@@ -157,6 +157,28 @@ test('a changed conversation during close is never shut down by a retried old cl
   await assert.rejects(h.manager.close(handle, entry), { status: 409 });
 });
 
+test('a later crash cannot turn a refused close into dismissal of the replacement conversation', async (t) => {
+  const h = await fixture(t);
+  const { handle } = await h.manager.spawn(randomUUID());
+  h.publish(handle);
+  await h.manager.close(handle, h.live[0]);
+  h.live[0].sessionId = 'replacement';
+  const sessionFile = join(h.directory, 'replacement.jsonl');
+  await writeFile(sessionFile, '{}\n');
+  await mkdir(join(h.directory, 'running'));
+  await writeFile(join(h.directory, 'running', '9001.json'), JSON.stringify({ ...h.live[0], sessionFile }));
+  assert.equal((await h.manager.snapshot()).sessions[0].status, 'close-error');
+  h.live.length = 0;
+  h.panes.clear();
+  h.alive.clear();
+  await h.restart();
+  const { stopped } = await h.manager.snapshot();
+  assert.deepEqual(stopped.map((e) => [e.handle, e.sessionId, e.restorable]), [[handle, 'replacement', true]]);
+  await h.manager.restore(randomUUID(), handle);
+  assert.equal(h.calls, 2);
+  assert.equal(h.registry.data.entries[handle].sessionFile, sessionFile);
+});
+
 test('restore reserves a saved conversation and rejects overlapping restores; failed launch retains history', async (t) => {
   const h = await fixture(t);
   const file = join(h.directory, 'saved.jsonl'); await writeFile(file, '{}\n');
