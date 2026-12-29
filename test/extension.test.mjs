@@ -585,3 +585,56 @@ test('invisible tool turns do not evict the current question from the last 40 vi
   h.branch.push({ type: 'message', id: 'error', message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'Failed' } });
   assert.equal((await read('')).messages.at(-1).error, 'Failed');
 });
+
+function wakeHarness(settings) {
+  let active = false;
+  const wakeLock = {
+    status: () => ({ active }),
+    async setEnabled(enabled) { active = enabled; return { active }; },
+    async close() { active = false; },
+  };
+  const h = harness('rpc', { wakeLock, wakeSettings: { load: async () => false, save: async () => {}, ...settings } });
+  return { ...h, active: () => active, command: (name) => h.commands.get('voice').handler(name, h.ctx),
+    start: () => h.events.get('session_start')({ reason: 'startup' }, h.ctx),
+    stop: () => h.events.get('session_shutdown')({ reason: 'quit' }, h.ctx) };
+}
+
+async function setAwake(enabled) {
+  const ep = await endpoint();
+  return fetch(ep.origin + '/api/awake', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + ep.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+test('a late boot preference cannot undo a newer stay-awake choice', async (t) => {
+  const loaded = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const h = wakeHarness({ load: () => { reading.resolve(); return loaded.promise; } });
+  t.after(h.stop);
+  const started = h.start();
+  await reading.promise;
+  assert.equal((await setAwake(false)).status, 200);
+  loaded.resolve(true);
+  await started;
+  await h.events.get('agent_start')({}, h.ctx);
+  assert.equal(h.active(), false, 'Respect the explicit opt-out even before the next task');
+});
+
+for (const command of ['sleep', 'stop']) {
+  test('a delayed app setting cannot reacquire the wake lock after /voice ' + command, async (t) => {
+    const saving = Promise.withResolvers();
+    const saved = Promise.withResolvers();
+    const h = wakeHarness({ save: () => { saving.resolve(); return saved.promise; } });
+    t.after(h.stop);
+    await h.start();
+    const request = setAwake(true).catch(() => undefined); // Stop closes the HTTP connection.
+    await saving.promise;
+    await h.command(command);
+    saved.resolve();
+    await request;
+    await new Promise((resolve) => setImmediate(resolve));
+    await h.events.get('agent_start')({}, h.ctx);
+    assert.equal(h.active(), false);
+  });
+}

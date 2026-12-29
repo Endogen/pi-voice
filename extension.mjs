@@ -188,6 +188,8 @@ class VoiceExtension {
   versions = {};
   closing = false;
   awakeRequested = false;
+  wakeRevision = 0;
+  wakeSave = Promise.resolve();
 
   constructor(pi, { wakeLock, wakeSettings, getTerminal, alert }) {
     Object.assign(this, { pi, wakeLock, wakeSettings, getTerminal, alert });
@@ -304,7 +306,13 @@ class VoiceExtension {
   onAbort() { if (this.compacting()) this.compaction.cancelled = true; this.context.abort(); }
 
   async onAwake(enabled) {
-    await this.wakeSettings.save(enabled);
+    // Keep saved defaults in request order. Terminal overrides and shutdown
+    // supersede this worker's pending change without changing the saved default.
+    const revision = ++this.wakeRevision;
+    const save = this.wakeSave.then(() => this.wakeSettings.save(enabled));
+    this.wakeSave = save.catch(() => {});
+    await save;
+    if (revision !== this.wakeRevision || !this.bridge) return this.wakeLock.status();
     this.awakeRequested = enabled;
     return this.wakeLock.setEnabled(enabled, { refresh: true });
   }
@@ -374,6 +382,7 @@ class VoiceExtension {
 
   async stop(event) {
     if (this.starting) await this.starting.catch(() => {});
+    this.wakeRevision++;
     const old = this.bridge;
     this.retries = old?.retryState() || this.retries;
     this.bridge = undefined;
@@ -384,9 +393,11 @@ class VoiceExtension {
     if (this.context?.mode === 'tui') this.context.ui.setStatus('pi-voice', undefined);
   }
 
-  async restoreWake(ctx, reconnect) {
+  async restoreWake(ctx, reconnect, revision) {
     try {
-      this.awakeRequested = typeof reconnect?.awake === 'boolean' ? reconnect.awake : await this.wakeSettings.load();
+      const enabled = typeof reconnect?.awake === 'boolean' ? reconnect.awake : await this.wakeSettings.load();
+      if (revision !== this.wakeRevision || !this.bridge) return;
+      this.awakeRequested = enabled;
       if (this.awakeRequested) await this.wakeLock.setEnabled(true);
     } catch (error) { ctx.ui.notify(`Pi Voice stay awake: ${error.message}`, 'warning'); }
   }
@@ -401,10 +412,11 @@ class VoiceExtension {
 
   async sessionStart(event, ctx) {
     if (ctx.mode !== 'tui' && !(ctx.mode === 'rpc' && process.env.PI_VOICE_RPC === '1')) return;
+    const revision = this.wakeRevision;
     try {
       const reconnect = await this.reconnect(event.reason);
       await this.start(ctx, reconnectPort(reconnect?.port));
-      await this.restoreWake(ctx, reconnect);
+      await this.restoreWake(ctx, reconnect, revision);
     } catch (error) {
       ctx.ui.notify(`Pi Voice: ${error.message}`, 'error');
     }
@@ -476,6 +488,7 @@ class VoiceExtension {
     const action = args.trim();
     if (action === 'stop') { await this.stop(); ctx.ui.notify('Pi Voice disconnected from this Pi.', 'info'); return; }
     if (action === 'sleep') {
+      this.wakeRevision++;
       this.awakeRequested = false;
       try { await this.wakeLock.setEnabled(false); ctx.ui.notify('Pi Voice stay awake disabled for this session.', 'info'); }
       catch (error) { ctx.ui.notify(error.message, 'error'); }
@@ -488,6 +501,7 @@ class VoiceExtension {
   async connectCommand(ctx, action) {
     try {
       await this.start(ctx);
+      this.wakeRevision++;
       this.awakeRequested = true;
       await this.wakeLock.setEnabled(true, { refresh: true }).catch((error) => ctx.ui.notify(`Stay awake unavailable: ${error.message}`, 'warning'));
       if (action === 'awake') reportWakeStatus(ctx, this.wakeLock.status().active);
