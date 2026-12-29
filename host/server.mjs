@@ -36,12 +36,16 @@ async function forwardWorker({ manager, client }, handle, req, res) {
   await client.forward(entry, req, res);
 }
 
+function emptyState({ version, startupError }, { handle = null, status = 'empty', error }) {
+  return { empty: true, title: 'Pi Voice', messages: [], voiceVersion: version,
+    sessionId: '', selected: handle, status, error: error || startupError };
+}
+
 async function sendState(host, handle, send) {
-  const { registry, manager, client, version } = host;
+  const { registry, manager, client } = host;
   const entry = handle ? await manager.target(handle) : await manager.selection();
   if (entry?.status !== 'ready') {
-    send(200, { empty: true, title: 'Pi Voice', messages: [], voiceVersion: version,
-      sessionId: '', selected: entry?.handle ?? null, status: entry?.status || 'empty', error: entry?.error || host.startupError });
+    send(200, emptyState(host, entry ?? {}));
   } else {
     const state = await client.request(entry, 'state');
     if (entry.handle === registry.data.selected) host.startupError = undefined;

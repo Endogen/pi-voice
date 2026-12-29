@@ -185,6 +185,10 @@ test('worker crash restores the same handle and saved conversation; closed sessi
   const first = await h.ready();
   h.processes.get(first.handle).child.kill('SIGKILL');
   await until(async () => (await h.list()).stopped.some((e) => e.handle === first.handle), 'crash recovery record');
+  const { data } = await h.request('state');
+  assert.equal(data.empty, true);
+  assert.equal(data.selected, first.handle);
+  assert.equal(data.status, 'stopped');
   const restored = await h.request('session/restore', { id: randomUUID(), handle: first.handle });
   assert.equal(restored.status, 202);
   assert.equal(restored.data.handle, first.handle);
